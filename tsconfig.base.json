@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+
+    "strict": true,
+    // 临时放宽（工程交付决策，并行开发轮）：`noUncheckedIndexedAccess` 比 `strict` 更严，
+    // 会让 `positions[i + 1]` 这类访问变成 `number | undefined`，在几何/网格代码里产生成百上千条
+    // "Object is possibly undefined"。本轮六个领域并行、且**任何人都无法执行 tsc**（沙箱禁止起进程），
+    // 一旦开着就是"写完才发现全仓编译不过、而没人跑得动编译器"的死局。
+    // 恢复条件：能稳定执行 `pnpm typecheck` 后，按领域逐个文件修，最后在独立提交里改回 true。
+    // 跟踪位置：docs/ENGINEERING.md §8 第 1 行。
+    "noUncheckedIndexedAccess": false,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": false,
+    "useUnknownInCatchVariables": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "skipLibCheck": true,
+
+    "noEmit": true,
+    "declaration": false,
+    "sourceMap": true,
+
+    "baseUrl": ".",
+    // 刻意**只登记包根入口，不登记 `@fastlda/<pkg>/*` 通配**。
+    // 原因：各包 `package.json#exports` 只暴露 `"."`，而 `vitest.config.ts` 与
+    // `electron.vite.config.ts` 的 alias 本来就没有通配。若这里保留通配，同一个深路径 import
+    // （如 `@fastlda/core/src/bus`）会出现"tsc 过、vitest 解析失败、打包可能侥幸过"的**三种行为**。
+    // 删掉通配后，深路径 import 在 **tsc 阶段**即报错——三个工具的判定从此一致，
+    // 且与 `exports` 的白名单语义对齐。
+    // 第二道防线：scripts/check-process-boundaries.mjs 的深路径 import 门禁（`verify` 里跑）。
+    "paths": {
+      "@fastlda/contracts": ["packages/contracts/src/index.ts"],
+      "@fastlda/core": ["packages/core/src/index.ts"],
+      "@fastlda/geometry": ["packages/geometry/src/index.ts"],
+      "@fastlda/io": ["packages/io/src/index.ts"],
+      "@fastlda/ai": ["packages/ai/src/index.ts"],
+      "@fastlda/ui": ["packages/ui/src/index.ts"]
+    }
+  }
+}

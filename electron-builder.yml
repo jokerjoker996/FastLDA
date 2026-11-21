@@ -1,0 +1,90 @@
+# FastLDA 打包配置 —— **发布配置**（fuse 收紧、无 inspector）
+#
+# 适用版本：electron-builder **26.x**（本次锁定 26.18.0，见根 package.json）。
+# ⚠️ 26 与 27 的配置键不兼容（27 把 files/extraResources 收进 fileOptions、Windows 签名收进
+#    win.sign）。升级到 27 必须整体重写本文件，不要"改一行就升"（06 §9.1 K2）。
+#
+# 与 `electron-builder.test.yml` 的分工（06 §4.4 双配置方案）：
+#   - 本文件 = 发布配置：关闭 nodeCliInspect 等 fuse，只跑 L6 打包冒烟；
+#   - test 配置 = 保留 inspector，供 Playwright L4 交互 E2E。
+#   两者产物不能混用：发布产物不允许附加调试器，测试产物不允许对外分发。
+#
+# 包内布局（与 apps/desktop/src/main/public/paths.ts 严格对应，改一处必须改另一处）：
+#   <install>/resources/app.asar              ← 代码（**不 unpack**，05 §6.4）
+#   <install>/resources/assets/**             ← 标准部件资产 + manifest.json
+#   <install>/resources/docs/**               ← 离线帮助
+#   <install>/resources/{LICENSE,NOTICE,THIRD_PARTY_LICENSES.txt}
+#
+# 包内禁止项（R29 / A25，一票否决）：零 Python 解释器、零 OCCT 原生库、零 OCCT WASM。
+
+appId: com.fastlda.app
+productName: FastLDA
+executableName: FastLDA
+copyright: Copyright © 2026 FastLDA
+
+directories:
+  # 构建产物（electron-vite）在 apps/desktop/out，安装包在根 dist/，两者严格分离（06 §4.2）
+  app: apps/desktop
+  output: dist
+  buildResources: assets/build
+
+# 代码进 asar，**不做 asarUnpack**：解包代码会让完整性校验失去意义，也会让可执行文件散落。
+asar: true
+compression: normal
+# 首版不接自动更新：不写 publish 配置，build-manifest 会记录 app-update 未启用（06 §3.4）
+publish: null
+# 无原生模块：跳过 rebuild，避免打包机联网拉 node-gyp
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+# 进 asar 的只有产物与 package.json。源码、测试、脚本一律不进包。
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/{test,tests,__tests__,__mocks__}/**'
+  - '!**/{.eslintrc,.eslintrc.*,.prettierrc,.prettierrc.*,tsconfig*.json,*.tsbuildinfo}'
+
+# 数据资产**显式声明**（06 §5.3 / K3）：electron-builder 的默认排除规则会静默吃掉
+# .obj/.glb/.stl 一类扩展名，靠默认行为"看起来有"是最容易被漏掉的发布事故。
+extraResources:
+  - from: assets
+    to: assets
+    filter:
+      - '**/*'
+      - '!build/**' # 安装器资源（图标）不属于运行时资产
+  - from: docs
+    to: docs
+    filter:
+      - '**/*'
+  - from: LICENSE
+    to: LICENSE
+  - from: NOTICE
+    to: NOTICE
+  - from: THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  # 首版**不签名**（06 §3.3）：不提供任何证书字段，也不允许用自签证书冒充"已签名"。
+  # 未签名时 SmartScreen 会提示未知发布者，发布说明必须写明（R11 之外的人工义务）。
+  verifyUpdateCodeSignature: false
+
+nsis:
+  include: assets/build/installer.nsh
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: FastLDA
+  uninstallDisplayName: ${productName} ${version}
+  # 卸载不动 userData（恢复快照、日志、密钥目录由 01 §6.6.1 管理，不属安装器职责）
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}

@@ -1,0 +1,41 @@
+# FastLDA 根目录忽略规则（工程交付维护）
+node_modules/
+fresh_node_modules/
+.pnpm-store/
+
+# 构建产物：out/ 是 electron-vite 输出，dist/ 是 electron-builder 安装包
+out/
+dist/
+dist-*/
+dist-final/
+dist-release/
+# 测试配置产物（electron-builder.test.yml 输出，保留 inspector，不得对外分发）
+dist-test/
+release/
+*.tsbuildinfo
+
+# 测试与覆盖
+coverage/
+.vitest-cache/
+test-results/
+playwright-report/
+blob-report/
+
+# 本地构建清单与临时文件
+build-manifest.json
+*.log
+tmp/
+.tmp/
+.probe-tmp.txt
+
+# 操作系统垃圾文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 用户本机配置与密钥：绝不入库（密钥只存 safeStorage 加密结果）
+.env
+.env.*
+!.env.example
+secrets.*
+/椤圭洰/

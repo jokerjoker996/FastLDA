@@ -1,0 +1,24 @@
+{
+  "name": "@fastlda/ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FastLDA AI 接入层：模型服务配置、密钥保护、结构化设计命令、AI 预览与 SimpleCADAPI 独立适配接口（零运行时依赖、纯 TS、不依赖 Electron/React/DOM）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

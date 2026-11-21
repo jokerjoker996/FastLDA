@@ -1,0 +1,26 @@
+{
+  "name": "@fastlda/geometry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FastLDA 参数化部件几何：旋翼/螺旋桨/涵道/机臂/机身/电机/标准件/安装点/对称阵列/用户模型替换。纯函数，零运行时依赖，不依赖 Electron/React/DOM。",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --dir test",
+    "test:watch": "vitest --dir test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

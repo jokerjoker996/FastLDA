@@ -1,0 +1,25 @@
+{
+  "name": "@fastlda/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FastLDA 桌面应用外壳（Electron 主进程 / preload / renderer）",
+  "license": "LicenseRef-FastLDA-Project-Terms",
+  "type": "module",
+  "main": "./out/main/index.cjs",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "build:test-config": "electron-vite build --mode test",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "comment": "dependencies 必须保持为空：主进程/preload/renderer 的全部代码都由 electron-vite 打包（见 electron.vite.config.ts 的 alias），workspace 包按源码直连、不经 node_modules 解析；electron-builder 会把 dependencies 整包塞进 asar，留着 workspace:* 等于把 packages/* 的源码再复制一份进安装包（06 §4.2 依赖归属）。react/three 等渲染侧依赖一律走 devDependencies，由 Vite 打进 renderer bundle。",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/three": "^0.179.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.179.0",
+    "three-bvh-csg": "0.0.17"
+  }
+}

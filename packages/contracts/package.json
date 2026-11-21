@@ -1,0 +1,18 @@
+{
+  "name": "@fastlda/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FastLDA 跨领域唯一接口源：设计文档 schema、命令信封、会话状态、单位与轴向、版本与迁移",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {},
+  "license": "LicenseRef-FastLDA-Internal"
+}

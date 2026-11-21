@@ -1,0 +1,55 @@
+# FastLDA 打包配置 —— **测试配置**（保留 inspector，供 Playwright L4 使用）
+#
+# 为什么需要第二份配置（06 §4.4 / 样机 S4）：
+#   Playwright 官方文档写明：`nodeCliInspect` fuse 被设为 false 时 Electron 自动化会**启动超时**。
+#   发布配置必须收紧该 fuse，因此 E2E 只能跑在保留 inspector 的测试产物上；
+#   发布产物只跑 L6 打包冒烟（冒烟不依赖 inspector，用主进程日志 + 文件断言）。
+#
+# 用法：
+#   pnpm build && npx electron-builder --config electron-builder.test.yml --win --dir
+#   然后对 `dist/win-unpacked/FastLDA.exe` 跑 tests/e2e（Playwright `_electron.launch`）。
+#
+# ⚠️ 本配置产物**不得对外分发**：inspector 打开意味着任何人都能附加调试器读取进程内存。
+# 适用版本：electron-builder 26.x（与发布配置同版本锁）。
+
+appId: com.fastlda.app
+productName: FastLDA
+executableName: FastLDA
+
+directories:
+  output: dist-test
+  buildResources: assets/build
+
+asar: true
+publish: null
+npmRebuild: false
+nodeGypRebuild: false
+
+files:
+  - out/**/*
+  - package.json
+  - '!**/{test,tests,__tests__,__mocks__}/**'
+
+extraResources:
+  - from: assets
+    to: assets
+    filter:
+      - '**/*'
+      - '!build/**'
+  - from: docs
+    to: docs
+    filter:
+      - '**/*'
+  - from: LICENSE
+    to: LICENSE
+  - from: NOTICE
+    to: NOTICE
+  - from: THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
+
+# 测试产物只需要免安装目录形态：跑得快、好定位、不污染系统
+win:
+  target:
+    - target: dir
+      arch: [x64]
+  artifactName: ${productName}-test-${version}-${arch}.${ext}

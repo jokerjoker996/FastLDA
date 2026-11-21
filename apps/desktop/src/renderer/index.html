@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>FastLDA</title>
+    <!--
+      渲染进程不发起业务网络请求：AI 请求只在主进程发起（06 §5.4）。
+      但 `connect-src 'none'` 会把 Vite dev 的 HMR WebSocket 一起挡掉（`pnpm dev` 能起、
+      不热更新、控制台刷连接错误），所以这里放行 `ws:`/`wss:`（HMR 用）。
+      发布构建应收紧为 `connect-src 'none'`：由主进程按环境注入响应头
+      （`session.defaultSession.webRequest.onHeadersReceived`）覆盖本 meta，
+      或由 06 的构建脚本在打包前替换本行——两者都不改界面代码。
+      `worker-src 'self'` 是为将来把 GLB 序列化挪进 Worker 预留（当前在渲染主线程）。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; connect-src 'self' ws: wss:"
+    />
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        color: #202932;
+        overflow: hidden;
+      }
+      body {
+        font-family: 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      button,
+      input,
+      textarea {
+        font-family: inherit;
+      }
+      input::placeholder,
+      textarea::placeholder {
+        color: #758292;
+      }
+      ::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #c3ccd6;
+        border: 2px solid #ffffff;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

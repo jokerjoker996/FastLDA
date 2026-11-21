@@ -1,0 +1,390 @@
+/**
+ * 桌面桥：渲染进程访问主进程能力的**唯一**入口。
+ *
+ * 对接 `apps/desktop/src/preload/api.ts` 的 `window.fastlda`（工程交付所有，纯类型模块）。
+ * 硬约束（06 §5.4 R-E / R-F）：
+ * - 渲染进程**不得**引入 Node 的 fs / path 模块，也不得引入写文件库：保存、打开、导出全部经 preload 白名单通道；
+ * - preload 缺失（浏览器里预览界面 / E2E 未注入）时**优雅降级**为「文件功能不可用」，不抛异常、不白屏；
+ * - 只在类型层面依赖 preload，运行期按结构探测——这样 preload 的类型声明与本文件不会互相覆盖。
+ */
+
+import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
+// 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
+// 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
+import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
+import type { AiPort, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import { prepareGlbExport, prepareStlExport } from './exchange'
+import type { CoreBackend } from './core'
+
+type Bridge = FastLdaApi
+
+interface BridgeCache {
+  appVersion: string
+  electron: string | null
+  aiConfigured: boolean
+  aiStatusKnown: boolean
+}
+
+const cache: BridgeCache = { appVersion: '0.1.0', electron: null, aiConfigured: false, aiStatusKnown: false }
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
+}
+
+/** 取 preload 暴露的桥；找不到返回 null（离线/浏览器预览时属正常状态）。
+ *
+ * 类型来自工程交付的 `preload/global.d.ts`（`Window.fastlda`）——本文件**不重复声明**
+ * 全局类型，只做运行期结构校验：纯浏览器预览时它是 `undefined`，不能因此白屏。
+ */
+export function getDesktopBridge(): Bridge | null {
+  if (typeof window === 'undefined') return null
+  const candidate = window.fastlda as unknown
+  const record = asRecord(candidate)
+  if (!record) return null
+  const hasInvoke = typeof record['invoke'] === 'function'
+  const hasDesign = typeof asRecord(record['design'])?.['saveProject'] === 'function'
+  return hasInvoke || hasDesign ? (candidate as Bridge) : null
+}
+
+function unwrap(envelope: unknown): { ok: true; value: unknown } | { ok: false; message: string; code: string } {
+  const record = asRecord(envelope)
+  if (!record) return { ok: false, message: '主进程返回格式无法识别', code: 'E_ENVELOPE_MALFORMED' }
+  if (record['ok'] === true) return { ok: true, value: record['value'] }
+  const error = asRecord(record['error'])
+  return {
+    ok: false,
+    code: typeof error?.['code'] === 'string' ? (error['code'] as string) : 'E_IPC',
+    message: typeof error?.['message'] === 'string' ? (error['message'] as string) : '操作未完成',
+  }
+}
+
+async function callBridge(run: (api: Bridge) => Promise<unknown>): Promise<{ ok: true; value: unknown } | { ok: false; message: string; code: string }> {
+  const api = getDesktopBridge()
+  if (!api) return { ok: false, message: '文件功能不可用', code: 'E_BRIDGE_UNAVAILABLE' }
+  try {
+    return unwrap(await run(api))
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error), code: 'E_IPC' }
+  }
+}
+
+/** 把主进程返回值归一为 `FileDialogResult`（字段名以交换校验的实现为准，这里只做容错读取）。 */
+interface FileResultOut {
+  ok: boolean
+  path?: string
+  canceled?: boolean
+  code?: string
+  message?: string
+  document?: DocumentLike
+  /** 主进程返回的其它字段（readOnly / migrationNotes / uiState / files …），界面按需读取。 */
+  data?: unknown
+}
+
+function toFileResult(
+  result: { ok: true; value: unknown } | { ok: false; message: string; code: string },
+  fallbackDocument?: DocumentLike,
+): FileDialogResult & { document?: DocumentLike } {
+  const asResult = (out: FileResultOut): FileDialogResult & { document?: DocumentLike } =>
+    out as unknown as FileDialogResult & { document?: DocumentLike }
+
+  if (!result.ok) return asResult({ ok: false, message: result.message, code: result.code })
+  const record = asRecord(result.value)
+  if (!record) {
+    // 有的实现直接回 `{path}` 或字符串路径：都视为成功。
+    return typeof result.value === 'string' ? asResult({ ok: true, path: result.value }) : asResult({ ok: true })
+  }
+  // 领域层失败（`IoResult`）：错误码/文案在 `record.error` 里，**绝不能**当成功继续走。
+  if (record['ok'] === false) {
+    const err = asRecord(record['error'])
+    return asResult({
+      ok: false,
+      code: typeof err?.['code'] === 'string' ? (err['code'] as string) : 'E_IO',
+      message: typeof err?.['message'] === 'string' ? (err['message'] as string) : '操作未完成',
+    })
+  }
+  // 成功时数据在**下一层**：`path` / `bytes` / `warnings` 都在 `record.value` 里。
+  const payload = record['ok'] === true ? (asRecord(record['value']) ?? record) : record
+  const out: FileResultOut = { ok: true }
+  if (payload['canceled'] === true) out.canceled = true
+  if (typeof payload['path'] === 'string') out.path = payload['path']
+  const document = asRecord(payload['document']) ?? asRecord(payload['design'])
+  if (document) out.document = document as unknown as DocumentLike
+  else if (fallbackDocument) out.document = fallbackDocument
+  if (payload['warnings'] !== undefined) out.data = { warnings: payload['warnings'] }
+  return asResult(out)
+}
+
+/** 打开项目：返回值里除 `document` 外还有 `readOnly` / `migrationNotes` / `uiState`，统一放进 `data`。 */
+function toOpenResult(
+  result: { ok: true; value: unknown } | { ok: false; message: string; code: string },
+): FileDialogResult & { document?: DocumentLike } {
+  const asResult = (out: FileResultOut): FileDialogResult & { document?: DocumentLike } =>
+    out as unknown as FileDialogResult & { document?: DocumentLike }
+  if (!result.ok) return asResult({ ok: false, message: result.message, code: result.code })
+  // 两层 ok：IPC 信封 → 领域 `IoResult` → 数据（`document`/`path`/`readOnly` 都在第三层）。
+  const domain = asRecord(result.value)
+  if (domain && domain['ok'] === false) {
+    const err = asRecord(domain['error'])
+    return asResult({
+      ok: false,
+      code: typeof err?.['code'] === 'string' ? (err['code'] as string) : 'E_IO',
+      message: typeof err?.['message'] === 'string' ? (err['message'] as string) : '打开失败',
+    })
+  }
+  const record = asRecord(domain && 'value' in domain ? domain['value'] : result.value)
+  if (!record) return asResult({ ok: true })
+  const out: FileResultOut = { ok: true, data: record }
+  if (typeof record['path'] === 'string') out.path = record['path']
+  const document = asRecord(record['document'])
+  if (document) out.document = document as unknown as DocumentLike
+  return asResult(out)
+}
+
+/**
+ * 导出：主进程返回 `{files[], manifestPath, totalBytes, verification}`。
+ * **回读校验不通过时按失败返回**（05 §5.7A 第 5 条）——不能因为"文件已写出"就报成功。
+ */
+function toExportResult(
+  result: { ok: true; value: unknown } | { ok: false; message: string; code: string },
+  partCount: number,
+): FileDialogResult {
+  if (!result.ok) return { ok: false, message: result.message, code: result.code }
+  // **两层 ok**：IPC 信封（`callBridge` 已解一层）→ 领域 `IoResult` → 数据。
+  // 泛型若只标 `ExportBinaryResponse`，`files`/`verification` 会被藏到 `value.value` 里，
+  // 于是"领域失败"会被误判成成功（这正是泛型标错最危险的地方）。
+  const domain = asRecord(result.value)
+  if (domain && domain['ok'] === false) {
+    const err = asRecord(domain['error'])
+    return {
+      ok: false,
+      code: typeof err?.['code'] === 'string' ? (err['code'] as string) : 'E_IO',
+      message: typeof err?.['message'] === 'string' ? (err['message'] as string) : '导出失败',
+    }
+  }
+  const record = asRecord(domain && 'value' in domain ? domain['value'] : result.value)
+  if (!record) return { ok: true }
+  const files = Array.isArray(record['files']) ? (record['files'] as unknown[]) : []
+  const first = files.length > 0 ? asRecord(files[0]) : null
+  const verification = asRecord(record['verification'])
+  if (verification && verification['ok'] === false) {
+    return { ok: false, message: '导出回读校验未通过', code: 'E_VERIFY_FAILED' }
+  }
+  const out: FileResultOut = {
+    ok: true,
+    data: {
+      files,
+      manifestPath: record['manifestPath'] ?? null,
+      totalBytes: record['totalBytes'] ?? null,
+      partCount,
+    },
+  }
+  const path = first?.['path']
+  if (typeof path === 'string') out.path = path
+  return out as unknown as FileDialogResult
+}
+
+export interface PrimeResult {
+  available: boolean
+  appVersion: string
+  electron: string | null
+  aiConfigured: boolean
+}
+
+/**
+ * 启动时预热：应用版本 + AI 是否已配置。
+ * 这两个值界面需要**同步**读取（工具栏/面板显示），所以用缓存 + 一次异步探活。
+ */
+export async function primeDesktopBridge(): Promise<PrimeResult> {
+  const api = getDesktopBridge()
+  if (!api) return { available: false, appVersion: cache.appVersion, electron: null, aiConfigured: false }
+
+  const info = unwrap(await Promise.resolve(api.app.info()).catch(() => ({ ok: false as const, error: { code: 'E_IPC', message: '' } })))
+  if (info.ok) {
+    const value = asRecord(info.value)
+    if (value && typeof value['appVersion'] === 'string') cache.appVersion = value['appVersion']
+    if (value && typeof value['electron'] === 'string') cache.electron = value['electron']
+  }
+
+  const status = unwrap(await Promise.resolve(api.ai.status()).catch(() => ({ ok: false as const, error: { code: 'E_IPC', message: '' } })))
+  if (status.ok) {
+    const value = asRecord(status.value)
+    const configuredKeys = ['configured', 'configuredProvider', 'hasCredential', 'ready', 'enabled']
+    const found = configuredKeys
+      .map((key) => value?.[key])
+      .find((v) => typeof v === 'boolean' || typeof v === 'string' || typeof v === 'object')
+    cache.aiConfigured =
+      typeof found === 'boolean'
+        ? found
+        : typeof found === 'string'
+          ? found.length > 0
+          : found !== undefined && found !== null
+    cache.aiStatusKnown = true
+  }
+  return { available: true, appVersion: cache.appVersion, electron: cache.electron, aiConfigured: cache.aiConfigured }
+}
+
+/** `DesktopPort`：桥缺失时返回明确错误码，绝不假装成功。 */
+export function createDesktopPort(): DesktopPort {
+  return {
+    saveProject(document: DocumentLike, session: unknown, path?: string): Promise<FileDialogResult> {
+      // 载荷契约见 `@fastlda/io` 的 `SaveProjectRequest`：`uiState`（不是 session）、`revision`。
+      const payload: SaveProjectRequest = {
+        document: document as unknown as SaveProjectRequest['document'],
+        revision: document.revision,
+        ...(session === undefined ? {} : { uiState: session }),
+        ...(path ? { filePath: path } : {}),
+      }
+      // 主进程是唯一写盘者：渲染进程只交快照（06 R-F）。
+      return callBridge((api) => api.design.saveProject<unknown>(payload)).then((r) => toFileResult(r, document))
+    },
+    openProject(): Promise<FileDialogResult & { document?: DocumentLike }> {
+      // `OpenProjectRequest.filePath` 省略 = 由主进程弹打开对话框。
+      return callBridge((api) => api.design.openProject<unknown>({})).then((r) => toOpenResult(r))
+    },
+    exportGlb(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly string[] }): Promise<FileDialogResult> {
+      // 05 §6.4 / 06 §5.4 R-F：几何→顶点→**序列化**都在渲染进程（`prepareExportPayload`
+      // 产出的请求已带 `bytes` + `snapshot` + `expected`），主进程只做语义级回读校验与写盘。
+      let prepared: PreparedExport
+      try {
+        prepared = prepareGlbExport(request.document, {
+          includeHidden: request.includeHidden,
+          ...(request.hiddenIds === undefined ? {} : { hiddenIds: request.hiddenIds }),
+        })
+      } catch (error) {
+        return Promise.resolve({
+          ok: false,
+          message: `几何序列化失败：${error instanceof Error ? error.message : String(error)}`,
+          code: 'E_SERIALIZE_FAILED',
+        })
+      }
+      if (prepared.summary.partCount === 0) {
+        return Promise.resolve({ ok: false, message: '没有可导出的部件', code: 'E_NOTHING_TO_EXPORT' })
+      }
+      // 泛型标**域返回类型** `IoResult<...>`：`ipc-router` 会把领域结果再包一层信封，
+      // 标成内层数据就等于向编译器保证"value 不是容器"，错误会被藏成运行期"假成功"。
+      return callBridge((api) => api.io.exportBinary<IoResult<ExportBinaryResponse>>(prepared.request)).then((r) =>
+        toExportResult(r, prepared.summary.partCount),
+      )
+    },
+    exportStl(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly string[] }): Promise<FileDialogResult> {
+      let prepared: PreparedExport
+      try {
+        prepared = prepareStlExport(request.document, {
+          includeHidden: request.includeHidden,
+          ...(request.hiddenIds === undefined ? {} : { hiddenIds: request.hiddenIds }),
+        })
+      } catch (error) {
+        return Promise.resolve({
+          ok: false,
+          message: `STL 序列化失败：${error instanceof Error ? error.message : String(error)}`,
+          code: 'E_SERIALIZE_FAILED',
+        })
+      }
+      if (prepared.summary.partCount === 0) {
+        return Promise.resolve({ ok: false, message: '没有可导出的部件', code: 'E_NOTHING_TO_EXPORT' })
+      }
+      return callBridge((api) => api.io.exportBinary<IoResult<ExportBinaryResponse>>(prepared.request)).then((r) =>
+        toExportResult(r, prepared.summary.partCount),
+      )
+    },
+    appInfo() {
+      return cache.electron ? { version: cache.appVersion, electron: cache.electron } : { version: cache.appVersion }
+    },
+  }
+}
+
+function previewFromValue(value: unknown, fallbackRevision: number): { id: string; baseRevision: number; commands: { type: string; payload: Record<string, unknown> }[]; summary: string; affectedIds: string[] } | null {
+  const record = asRecord(value)
+  if (!record) return null
+  const preview = asRecord(record['preview']) ?? record
+  const commands = Array.isArray(preview['commands']) ? (preview['commands'] as unknown[]) : []
+  const normalizedCommands: { type: string; payload: Record<string, unknown> }[] = []
+  for (const command of commands) {
+    const entry = asRecord(command)
+    if (!entry) continue
+    const type = typeof entry['type'] === 'string' ? entry['type'] : ''
+    if (!type) continue
+    const payload = asRecord(entry['payload']) ?? {}
+    normalizedCommands.push({ type, payload })
+  }
+  const previewId = typeof preview['previewId'] === 'string' ? preview['previewId'] : typeof preview['id'] === 'string' ? (preview['id'] as string) : ''
+  return {
+    id: previewId,
+    baseRevision: typeof preview['baseRevision'] === 'number' ? (preview['baseRevision'] as number) : fallbackRevision,
+    commands: normalizedCommands,
+    summary: typeof preview['summary'] === 'string' ? preview['summary'] : typeof preview['intent'] === 'string' ? preview['intent'] : '',
+    affectedIds: Array.isArray(preview['affectedIds']) ? (preview['affectedIds'] as string[]) : [],
+  }
+}
+
+/** `AiPort`：密钥永远不经渲染进程；预览由当前编辑器的唯一命令总线签发。 */
+export function createAiPort(backend?: CoreBackend): AiPort {
+  return {
+    isConfigured: () => cache.aiStatusKnown && cache.aiConfigured,
+    async configure(input) {
+      const result = await callBridge(api => api.ai.setCredential(input))
+      if (!result.ok) return { ok: false, message: result.message, code: result.code }
+      const primed = await primeDesktopBridge()
+      return primed.aiConfigured ? { ok: true } : { ok: false, message: '模型配置尚未生效', code: 'AI_E_NOT_CONFIGURED' }
+    },
+    async requestDesign(input) {
+      const result = await callBridge((api) =>
+        api.ai.suggestCommands({
+          prompt: input.prompt,
+          selection: input.selection,
+          revision: input.revision,
+          document: backend?.rawDocument(),
+        }),
+      )
+      if (!result.ok) return { ok: false, message: result.message, code: result.code }
+      const response = asRecord(result.value)
+      if (response?.['ok'] === false) {
+        const degraded = asRecord(response['degraded'])
+        return {
+          ok: false,
+          message: typeof degraded?.['message'] === 'string' ? degraded['message'] : 'AI 未能生成设计预览',
+          code: typeof degraded?.['code'] === 'string' ? degraded['code'] : 'AI_E_TURN_FAILED',
+        }
+      }
+      const preview = previewFromValue(result.value, input.revision)
+      if (!preview || preview.commands.length === 0) {
+        return { ok: false, message: 'AI 未返回可执行的命令', code: 'E_PREVIEW_NOT_FOUND' }
+      }
+      const session = backend?.commandBus.preview?.(preview.commands, {
+        source: 'ai',
+        baseRevision: input.revision,
+        label: preview.summary,
+      })
+      if (session && 'ok' in session) {
+        return {
+          ok: false,
+          message: session.error?.message ?? '当前设计不接受这组命令',
+          code: session.error?.code ?? 'E_PREVIEW_NOT_FOUND',
+        }
+      }
+      if (session) {
+        preview.id = session.id
+        preview.baseRevision = session.baseRevision
+        preview.affectedIds = [...(session.affectedIds ?? [])]
+      }
+      if (!preview.id) return { ok: false, message: '当前命令层无法创建预览', code: 'E_PREVIEW_NOT_FOUND' }
+      return {
+        ok: true,
+        preview: {
+          previewId: preview.id,
+          baseRevision: preview.baseRevision,
+          summary: preview.summary,
+          affectedIds: preview.affectedIds,
+          commands: preview.commands,
+        },
+      }
+    },
+  }
+}
+
+/** 供"关于/帮助"面板与 E2E 断言用：当前是否连上主进程。 */
+export function isDesktopBridgeAvailable(): boolean {
+  return getDesktopBridge() !== null
+}
+
+export type { IpcEnvelope }

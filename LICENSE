@@ -1,0 +1,19 @@
+FastLDA — 概念几何设计工作台
+Copyright © 2026 FastLDA
+
+许可标识：LicenseRef-FastLDA-Project-Terms
+
+本仓库**尚未**附任何开源许可条款。在项目方给出书面条款之前：
+
+1. 本软件按"现状"提供，不附带任何明示或默示担保，包括但不限于适销性、特定用途适用性与
+   不侵权的担保。
+2. 未经项目方书面许可，不得复制、分发、再许可或对外发布本软件及其衍生物（含安装包与源码）。
+3. 内部构建与内部评估不受第 2 条限制。
+
+为什么这里不直接选一个开源许可：FastLDA 的标准部件资产、帮助文档与几何生成器存在**混合许可**
+（部分资产为 CC-BY-4.0、部分为项目自有），对外许可条款必须与 `assets/manifest.json` 的资产台账
+一起定案，否则会出现"代码许可宽松、资产许可收紧"的自相矛盾。资产侧四档门禁见
+`scripts/check-manifest.mjs` 与 `docs/ENGINEERING.md`。
+
+第三方组件许可见同目录 `THIRD_PARTY_LICENSES.txt`（由 `node scripts/check-licenses.mjs --write`
+生成）与 `NOTICE`。

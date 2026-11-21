@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "baseUrl": "../..",
+    // 与 tsconfig.base.json 保持一致：**只有包根入口，没有 `@fastlda/<pkg>/*` 通配**。
+    // 通配会让深路径 import 在 tsc 阶段侥幸通过，而 vitest/vite 的 alias 没有通配 → 三种工具三种行为。
+    "paths": {
+      "@fastlda/contracts": ["packages/contracts/src/index.ts"],
+      "@fastlda/core": ["packages/core/src/index.ts"],
+      "@fastlda/geometry": ["packages/geometry/src/index.ts"],
+      "@fastlda/io": ["packages/io/src/index.ts"],
+      "@fastlda/ai": ["packages/ai/src/index.ts"],
+      "@fastlda/ui": ["packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "electron.vite.config.ts"]
+}

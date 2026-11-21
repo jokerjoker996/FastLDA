@@ -1,0 +1,10 @@
+{
+  "$comment": "分包资产清单（06 §5.3 / 02 §2.6 台账）。工程交付定义字段与门禁，取值由部件几何/固定翼布局领域填。schema 一旦冻结就只允许兼容新增，不兼容变更必须升 schema 版本并同时提交迁移与旧样例。",
+  "schema": "fastlda.asset-manifest/v1",
+  "schemaVersion": 1,
+  "generatedBy": "手写维护；scripts/check-manifest.mjs 校验，构建期重算 sha256",
+  "unitsPolicy": "只接受 mm 或 m；glTF 一律按米解释，导入时 ×1000 归一为 mm",
+  "upAxisPolicy": "GLB 必须声明 upAxis；本地资产实测为 +Y，设计系为 Z-up，装配前必须显式转换",
+  "originPolicy": "origin 为 assembly 的资产不得直接作为标准部件入库，必须先重定位到部件原点并补锚点",
+  "assets": []
+}

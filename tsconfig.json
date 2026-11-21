@@ -1,0 +1,22 @@
+{
+  "$comment": "全仓类型检查入口（L0）。分层约定：tsconfig.base.json 提供严格基线；packages/* 各自的 tsconfig.json extends 它；本文件只做‘整仓一次 tsc --noEmit’，把 apps / packages / tests 一起检查。lib 里包含 DOM 是为了让 packages/ui 与 renderer 能被检查；纯逻辑包的‘禁用 DOM/Electron/React’约束由 scripts/check-kernel-purity.mjs 强制（那是权威门禁，不是本文件）。",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"]
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "packages/*/tests/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "apps/desktop/src/**/*.ts",
+    "apps/desktop/src/**/*.tsx",
+    "tests/**/*.ts",
+    "electron.vite.config.ts",
+    "vitest.config.ts",
+    "apps/desktop/electron.vite.config.ts"
+  ],
+  "exclude": ["**/node_modules", "**/out", "**/dist"]
+}
