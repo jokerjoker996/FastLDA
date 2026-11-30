@@ -22,7 +22,10 @@ import { runtimeFor } from './lib/electron-runtime.mjs'
 
 const args = process.argv.slice(2)
 const outIndex = args.indexOf('--out')
-const outPath = join(repoRoot, outIndex >= 0 ? (args[outIndex + 1] ?? 'dist-copilot-release/build-manifest.json') : 'dist-copilot-release/build-manifest.json')
+const distIndex = args.indexOf('--dist')
+const distName = distIndex >= 0 ? (args[distIndex + 1] ?? 'dist-copilot-release') : 'dist-copilot-release'
+const distDir = join(repoRoot, distName)
+const outPath = join(repoRoot, outIndex >= 0 ? (args[outIndex + 1] ?? join(distName, 'build-manifest.json')) : join(distName, 'build-manifest.json'))
 const skipChecks = args.includes('--skip-checks')
 
 const notes = []
@@ -56,7 +59,6 @@ const lock = exists(lockPath)
 if (!lock.file) notes.push('缺少 pnpm-lock.yaml：依赖未被锁定，发布证据不完整（P1 要求 --frozen-lockfile）')
 
 // ── 产物 ──
-const distDir = join(repoRoot, 'dist-copilot-release')
 const artifacts = exists(distDir)
   ? walkFiles(distDir, (file) => !file.endsWith('build-manifest.json')).map((file) => ({
       path: rel(file),
