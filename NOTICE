@@ -39,4 +39,5 @@ FastLDA — NOTICE
 用户自行导入的模型版权归用户。本软件只在本机项目内保存 `origin: "user"` 标记，
 不上传、不合并进标准资产库。
 
-Copyright © 2026 FastLDA. 许可标识 LicenseRef-FastLDA-Project-Terms，详见 LICENSE。
+Copyright © 2026 FastLDA. 项目代码以 GPL-3.0-or-later 许可，详见 LICENSE。
+第三方组件、资产和用户导入内容仍分别适用其自身许可；本文件及资产台账中的说明继续有效。
