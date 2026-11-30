@@ -95,10 +95,16 @@ export function Toolbar({ onFitView, onNewFromTemplate }: ToolbarProps): ReactNo
       <Btn label="操作 ▾" active={menu === 'operations'} onClick={() => { setOperation(null); setMenu(menu === 'operations' ? null : 'operations') }} />
       <div style={{ flex: '1 1 auto' }} />
       <Btn
-        label="AI 设计"
+        label="混合求解器"
+        active={snap.panels.aeroOpen}
+        title="自研低阶混合求解与云图"
+        onClick={() => store.setPanels({ aeroOpen: !snap.panels.aeroOpen })}
+      />
+      <Btn
+        label="Copilot"
         tone="accent"
         active={snap.panels.aiOpen}
-        title="AI 设计面板 Ctrl+K"
+        title="Copilot 设计助手 Ctrl+K"
         onClick={() => store.setPanels({ aiOpen: !snap.panels.aiOpen })}
       />
       <Btn label="帮助" title="帮助 F1" onClick={() => store.toggleHelp(null)} />
@@ -137,6 +143,34 @@ export function Toolbar({ onFitView, onNewFromTemplate }: ToolbarProps): ReactNo
             label="导出 STL"
             onClick={() => {
               void store.exportStl()
+              setMenu(null)
+            }}
+          />
+          <MenuRow
+            label="导出 STEP（实验）"
+            onClick={() => {
+              void store.exportStep()
+              setMenu(null)
+            }}
+          />
+          <MenuRow
+            label="导出完整设计 JSON"
+            onClick={() => {
+              void store.exportDesignData('document-json')
+              setMenu(null)
+            }}
+          />
+          <MenuRow
+            label="导出设计树 JSON"
+            onClick={() => {
+              void store.exportDesignData('tree-json')
+              setMenu(null)
+            }}
+          />
+          <MenuRow
+            label="导出部件参数 CSV"
+            onClick={() => {
+              void store.exportDesignData('components-csv')
               setMenu(null)
             }}
           />

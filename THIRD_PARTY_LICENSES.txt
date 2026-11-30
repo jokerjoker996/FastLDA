@@ -8,17 +8,19 @@
 本项目首版**没有 npm 运行时依赖**：主进程、preload、renderer 的全部代码都由 electron-vite 打包，
 分包（packages/*）是仓库内源码而非 npm 依赖。因此本节为空是预期状态，不是漏生成。
 
-## 2. 构建期依赖（devDependencies，不随包分发）
+## 2. 构建期依赖（devDependencies；除第 3 节内嵌组件外，不随包分发）
 
 - @types/node@^22.18.0 — MIT
 - @types/react@^19.1.0 — MIT
 - @types/react-dom@^19.1.0 — MIT
 - @types/three@^0.179.0 — MIT
 - @vitest/coverage-v8@^3.2.4 — MIT
+- brepjs@20.28.3 — Apache-2.0
 - electron@45.4.1 — MIT
 - electron-builder@26.18.0 — MIT
 - electron-vite@6.0.0 — MIT
 - happy-dom@^20.0.0 — MIT
+- occt-wasm@5.18.2 — MIT OR Apache-2.0
 - react@^19.1.0 — MIT
 - react-dom@^19.1.0 — MIT
 - three@^0.179.0 — MIT
@@ -27,8 +29,9 @@
 - vite@^7.1.0 — MIT
 - vitest@^3.2.4 — MIT
 
-## 3. 内嵌组件（Electron 运行时自带，许可文件随安装包保留）
+## 3. 内嵌组件（随应用分发，许可与对应源文件必须随包保留）
 
+- webxfoil-wasm@0.1.1 — GPL-2.0-or-later（XFOIL 6.996；许可、构建脚本与对应源包位于 assets/xfoil）
 - Electron — MIT（其发行包内附 LICENSE.electron.txt）
 - Chromium — BSD-3-Clause 等多重许可（随 Electron 分发 licenses 目录）
 - Node.js — MIT 等（随 Electron 分发）

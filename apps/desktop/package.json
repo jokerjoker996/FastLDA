@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "FastLDA 桌面应用外壳（Electron 主进程 / preload / renderer）",
   "license": "LicenseRef-FastLDA-Project-Terms",

@@ -240,7 +240,20 @@ export function createAiIpcHandlers(deps: AiIpcHandlerDeps): Record<string, IpcH
       const record = asRecord(payload, 'run-turn')
       return service.runTurn({
         text: readString(record, 'text'),
+        webSearch: record.webSearch === true,
+        ...(typeof record.webSearchQuery === 'string' ? { webSearchQuery: record.webSearchQuery } : {}),
         ...(typeof record.providerId === 'string' ? { providerId: record.providerId } : {}),
+        mode: record.mode === 'plan' || record.mode === 'auto' || record.mode === 'develop' ? record.mode : 'approval',
+        ...(typeof record.sessionId === 'string' ? { sessionId: record.sessionId } : {}),
+        ...(record.reasoningEffort === null || record.reasoningEffort === 'none' || record.reasoningEffort === 'low' || record.reasoningEffort === 'high' || record.reasoningEffort === 'max'
+          ? { reasoningEffort: record.reasoningEffort }
+          : {}),
+        ...(readStringArray(record.enabledTools) === undefined ? {} : { enabledTools: readStringArray(record.enabledTools) }),
+        ...(Array.isArray(record.history) ? {
+          history: record.history.filter(item => isRecord(item) && (item.role === 'user' || item.role === 'assistant')).map(item => ({
+            role: item.role as 'user' | 'assistant', content: typeof item.content === 'string' ? item.content : '',
+          })),
+        } : {}),
         ...(readStringArray(record.selection) === undefined
           ? {}
           : { selection: readStringArray(record.selection) as ComponentId[] }),

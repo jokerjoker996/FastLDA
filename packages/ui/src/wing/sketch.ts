@@ -44,6 +44,37 @@ export function sketchSectionsPayload(sections: readonly SketchSection[]): Recor
   })
 }
 
+export function redistributeSections(sections: readonly SketchSection[], count: number): SketchSection[] {
+  if (!Number.isInteger(count) || count < 2 || count > 12) throw new Error('截面数量必须为 2–12 的整数')
+  if (sections.length < 2) throw new Error('至少需要两个已有截面')
+  const ordered = [...sections].sort((a, b) => a.stationSpan - b.stationSpan)
+  const first = ordered[0]!
+  const last = ordered[ordered.length - 1]!
+  if (!Number.isFinite(first.stationSpan) || !Number.isFinite(last.stationSpan) || !(last.stationSpan > first.stationSpan)) {
+    throw new Error('原截面的展向站位必须有限且严格递增')
+  }
+  const clone = (section: SketchSection): SketchSection => ({ ...section, source: { ...section.source } })
+  return Array.from({ length: count }, (_, index) => {
+    if (index === 0) return clone(first)
+    if (index === count - 1) return clone(last)
+    const stationSpan = first.stationSpan + (last.stationSpan - first.stationSpan) * index / (count - 1)
+    let right = ordered.findIndex(section => section.stationSpan >= stationSpan)
+    if (right < 1) right = 1
+    const a = ordered[right - 1]!
+    const b = ordered[right]!
+    const ratio = b.stationSpan > a.stationSpan ? (stationSpan - a.stationSpan) / (b.stationSpan - a.stationSpan) : 0
+    const nearest = ratio <= 0.5 ? a : b
+    const source = { ...nearest.source }
+    delete source['sid']
+    return {
+      stationSpan,
+      leX: a.leX + (b.leX - a.leX) * ratio,
+      chord: a.chord + (b.chord - a.chord) * ratio,
+      source,
+    }
+  })
+}
+
 export function validateSketchSections(sections: readonly SketchSection[]): string[] {
   const errors: string[] = []
   if (sections.length < 2 || sections.length > 12) errors.push('截面数量必须为 2–12')

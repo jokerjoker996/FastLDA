@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { computeAirfoilHash, parseAirfoilFile, toAirfoilAsset, type AirfoilGeometry } from '@fastlda/geometry'
+import { computeAirfoilHash, generateNaca4, NACA4_LICENSE, parseNaca4Code, parseAirfoilFile, toAirfoilAsset, type AirfoilGeometry } from '@fastlda/geometry'
 import { useEditor, useEditorStore } from '../hooks/useEditor'
 import { WingSketch } from './WingSketch'
 import { ToolErrorBoundary } from './ToolErrorBoundary'
@@ -24,9 +24,16 @@ export function WingTools({ componentId }: { componentId: string }): ReactNode {
   const [sketchRevision, setSketchRevision] = useState(0)
   const [pendingPlan, setPendingPlan] = useState<{ sections: SketchSection[]; outline: PlanPoint[] } | null>(null)
   const [imported, setImported] = useState<{ geometry: AirfoilGeometry; filename: string; source: 'selig' | 'lednicer' | 'vsp' } | null>(null)
+  const [nacaCode, setNacaCode] = useState('2412')
   const [license, setLicense] = useState('')
   const [sourceUri, setSourceUri] = useState('')
   const [error, setError] = useState('')
+
+  const openSketch = (): void => {
+    setPendingPlan(null)
+    setSketchRevision(value => value + 1)
+    setSketchOpen(true)
+  }
 
   const readFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
@@ -94,14 +101,48 @@ export function WingTools({ componentId }: { componentId: string }): ReactNode {
     }
   }
 
+  const generateNaca = (): void => {
+    setError('')
+    try {
+      const params = parseNaca4Code(nacaCode)
+      const geometry = generateNaca4(params)
+      const id = `af_${'0'.repeat(22)}${params.code}`
+      const asset = toAirfoilAsset(geometry, {
+        id,
+        name: `NACA ${params.code}`,
+        source: 'naca4',
+        license: NACA4_LICENSE,
+        sourceUri: `naca4:${params.code}`,
+        generator: { kind: 'naca4', m: params.m, p: params.p, t: params.t },
+      })
+      const existing = snap.document.airfoils?.[id]
+      const result = store.run([{
+        type: existing ? 'airfoil.replace' : 'airfoil.register',
+        payload: existing ? { airfoilId: id, airfoil: asset, componentId } : { airfoil: asset, componentId },
+      }], `生成 NACA ${params.code}`)
+      if (result?.ok) {
+        setNacaCode(params.code)
+        openSketch()
+      } else if (result?.error?.message) {
+        setError(result.error.message)
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'NACA 翼型生成失败')
+    }
+  }
+
   return (
     <div style={{ borderBottom: `1px solid ${COLORS.border}`, padding: SPACE.md }}>
       <input ref={fileRef} type="file" accept=".dat,.txt,.af" style={{ display: 'none' }} onChange={event => void readFile(event)} />
       <input ref={planRef} type="file" accept=".dxf,.svg,.CATDrawing" style={{ display: 'none' }} onChange={event => void readPlanFile(event)} />
+      <div style={{ display: 'flex', gap: SPACE.xs, marginBottom: SPACE.sm }}>
+        <input aria-label="NACA 四位翼型" value={nacaCode} placeholder="如 2412" inputMode="numeric" onChange={event => setNacaCode(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') generateNaca() }} style={{ ...inputStyle, width: 150 }} />
+        <Btn label="生成并使用" tone="accent" onClick={generateNaca} />
+      </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: SPACE.xs }}>
         <Btn label="导入翼型" onClick={() => fileRef.current?.click()} />
         <Btn label="导入平面轮廓" title="导入 DXF / SVG，单位 mm" onClick={() => planRef.current?.click()} />
-        <Btn label="编辑平面形状" onClick={() => { setPendingPlan(null); setSketchRevision(value => value + 1); setSketchOpen(!sketchOpen) }} active={sketchOpen} />
+        <Btn label="编辑平面形状" onClick={() => { if (sketchOpen) setSketchOpen(false); else openSketch() }} active={sketchOpen} />
       </div>
       {imported ? (
         <div style={{ marginTop: SPACE.md, display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>

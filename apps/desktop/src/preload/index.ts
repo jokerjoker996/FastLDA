@@ -94,6 +94,8 @@ const api: FastLdaApi = {
 
   io: {
     exportBinary: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.IO_EXPORT_BINARY, payload),
+    exportStep: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.IO_EXPORT_STEP, payload),
+    exportDesignData: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.IO_EXPORT_DESIGN_DATA, payload),
     importBinary: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.IO_IMPORT_BINARY, payload),
     verifyFiles: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.IO_VERIFY_FILES, payload),
     validateDesign: <T = unknown>(payload?: unknown) =>
@@ -107,7 +109,24 @@ const api: FastLdaApi = {
     clearCredential: <T = unknown>(payload?: unknown) =>
       call<T>(IPC_CHANNELS.AI_CLEAR_CREDENTIAL, payload),
     suggestCommands: <T = unknown>(payload?: unknown) =>
-      call<T>(IPC_CHANNELS.AI_SUGGEST_COMMANDS, payload)
+      call<T>(IPC_CHANNELS.AI_SUGGEST_COMMANDS, payload),
+    capabilities: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_CAPABILITIES, payload),
+    testConnection: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_TEST_CONNECTION, payload),
+    approve: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_APPROVE, payload),
+    cancel: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_CANCEL, payload),
+    setWorkspace: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_SET_WORKSPACE, payload),
+    setExtension: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_SET_EXTENSION, payload),
+    installSkill: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_INSTALL_SKILL, payload),
+    installPlugin: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_INSTALL_PLUGIN, payload),
+    importAttachments: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_IMPORT_ATTACHMENTS, payload),
+    events: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_EVENTS, payload),
+    nativeResponse: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_NATIVE_RESPONSE, payload),
+    session: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_SESSION, payload),
+    checkpoints: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_CHECKPOINTS, payload),
+    mcp: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_MCP, payload),
+    plan: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_PLAN, payload),
+    terminal: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_TERMINAL, payload),
+    agents: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_AGENTS, payload)
   }
 }
 

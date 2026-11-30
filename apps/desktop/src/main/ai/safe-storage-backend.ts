@@ -22,7 +22,10 @@ import type { SecretBackendKind, SecretBackendPort, SecretBackendStatus } from '
 interface SafeStorageAsyncLike {
   isAsyncEncryptionAvailable?: () => Promise<boolean>
   encryptStringAsync?: (plainText: string) => Promise<Buffer>
-  decryptStringAsync?: (encrypted: Buffer) => Promise<{ plainText: string; shouldReEncrypt?: boolean }>
+  decryptStringAsync?: (encrypted: Buffer) => Promise<
+    | string
+    | { result?: string; plainText?: string; shouldReEncrypt?: boolean }
+  >
   getSelectedStorageBackend?: () => string
 }
 
@@ -116,8 +119,12 @@ export function createSafeStorageBackend(options: SafeStorageBackendOptions = {}
         throw new Error('异步解密接口不可用')
       }
       const buffer = Buffer.from(ciphertextBase64, 'base64')
-      const result = await api.decryptStringAsync(buffer)
-      return result.plainText
+      const response = await api.decryptStringAsync(buffer)
+      const plaintext = typeof response === 'string'
+        ? response
+        : response.result ?? response.plainText ?? ''
+      if (!plaintext) throw new Error('E_DECRYPT_EMPTY：系统密钥服务返回了空密钥')
+      return plaintext
     },
   }
 }

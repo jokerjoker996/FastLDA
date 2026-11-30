@@ -22,7 +22,7 @@ import { runtimeFor } from './lib/electron-runtime.mjs'
 
 const args = process.argv.slice(2)
 const outIndex = args.indexOf('--out')
-const outPath = join(repoRoot, outIndex >= 0 ? (args[outIndex + 1] ?? 'dist/build-manifest.json') : 'dist/build-manifest.json')
+const outPath = join(repoRoot, outIndex >= 0 ? (args[outIndex + 1] ?? 'dist-copilot-release/build-manifest.json') : 'dist-copilot-release/build-manifest.json')
 const skipChecks = args.includes('--skip-checks')
 
 const notes = []
@@ -56,7 +56,7 @@ const lock = exists(lockPath)
 if (!lock.file) notes.push('缺少 pnpm-lock.yaml：依赖未被锁定，发布证据不完整（P1 要求 --frozen-lockfile）')
 
 // ── 产物 ──
-const distDir = join(repoRoot, 'dist')
+const distDir = join(repoRoot, 'dist-copilot-release')
 const artifacts = exists(distDir)
   ? walkFiles(distDir, (file) => !file.endsWith('build-manifest.json')).map((file) => ({
       path: rel(file),
@@ -118,8 +118,8 @@ const manifest = {
   app: {
     name: rootPkg.name ?? null,
     version: rootPkg.version ?? null,
-    productName: 'FastLDA',
-    appId: 'com.fastlda.app'
+    productName: 'FastLDA Copilot',
+    appId: 'com.fastlda.copilot'
   },
   git: {
     commit,

@@ -1,0 +1,29 @@
+{
+  "schema": "fastlda.copilot-plugin/v1",
+  "id": "fastlda-development",
+  "name": "FastLDA 自开发验证",
+  "version": "0.1.0",
+  "description": "把项目类型检查与全量测试封装为受审批的 Copilot 工具。",
+  "tools": [
+    {
+      "name": "typecheck",
+      "description": "在 FastLDA 工作区运行 TypeScript 类型检查",
+      "kind": "command",
+      "permission": "W3",
+      "command": "node",
+      "args": ["scripts/typecheck.mjs"],
+      "timeoutMs": 120000,
+      "parameters": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "test",
+      "description": "在 FastLDA 工作区运行全量 Vitest 测试",
+      "kind": "command",
+      "permission": "W3",
+      "command": "node",
+      "args": ["node_modules/vitest/vitest.mjs", "run"],
+      "timeoutMs": 120000,
+      "parameters": { "type": "object", "additionalProperties": false, "properties": {} }
+    }
+  ]
+}

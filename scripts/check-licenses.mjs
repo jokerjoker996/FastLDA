@@ -96,10 +96,11 @@ if (runtimeDeps.size === 0) {
 }
 lines.push('')
 
-lines.push('## 2. 构建期依赖（devDependencies，不随包分发）')
+lines.push('## 2. 构建期依赖（devDependencies；除第 3 节内嵌组件外，不随包分发）')
 lines.push('')
 const devDeps = { ...(rootPkg.devDependencies ?? {}), ...(desktopPkg.devDependencies ?? {}) }
-const devNames = Object.keys(devDeps).sort()
+const embeddedNpm = new Set(['webxfoil-wasm'])
+const devNames = Object.keys(devDeps).filter(dep => !embeddedNpm.has(dep)).sort()
 if (devNames.length === 0) {
   lines.push('（无）')
 } else {
@@ -111,8 +112,9 @@ if (devNames.length === 0) {
 }
 lines.push('')
 
-lines.push('## 3. 内嵌组件（Electron 运行时自带，许可文件随安装包保留）')
+lines.push('## 3. 内嵌组件（随应用分发，许可与对应源文件必须随包保留）')
 lines.push('')
+lines.push(`- webxfoil-wasm@${String(devDeps['webxfoil-wasm'] ?? '未声明')} — GPL-2.0-or-later（XFOIL 6.996；许可、构建脚本与对应源包位于 assets/xfoil）`)
 lines.push('- Electron — MIT（其发行包内附 LICENSE.electron.txt）')
 lines.push('- Chromium — BSD-3-Clause 等多重许可（随 Electron 分发 licenses 目录）')
 lines.push('- Node.js — MIT 等（随 Electron 分发）')

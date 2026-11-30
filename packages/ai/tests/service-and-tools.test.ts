@@ -22,7 +22,7 @@ import {
   createToolRegistry,
   transportErrorHint,
 } from '../src/index'
-import type { AiService, CommandResultLike, TimerPort } from '../src/index'
+import type { AiService, CommandResultLike, TimerPort, WebSearchPort } from '../src/index'
 import {
   createFakeClock,
   createFakeDesign,
@@ -60,7 +60,7 @@ function completionBody(content: string) {
   return { choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 20 } }
 }
 
-async function buildService(options: { script?: { status?: number; body: unknown }[]; deferPreview?: boolean } = {}): Promise<{
+async function buildService(options: { script?: { status?: number; body: unknown }[]; deferPreview?: boolean; webSearch?: WebSearchPort } = {}): Promise<{
   service: AiService
   gateway: ReturnType<typeof createFakeGateway>
   configFile: ReturnType<typeof createMemoryConfigFile>
@@ -96,6 +96,7 @@ async function buildService(options: { script?: { status?: number; body: unknown
     ids,
     logger: createSafeLogger({ clock }),
     deferPreview: options.deferPreview,
+    webSearch: options.webSearch,
   })
 
   await service.saveProvider({ name: '本地 Ollama', baseUrl: '127.0.0.1:11434', model: 'qwen3:8b' })
@@ -329,6 +330,100 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(gateway.applied).toEqual([])
   })
 
+  it('json_schema 被拒后在同一回合改用纯 JSON，并继续生成预览', async () => {
+    const { service, gateway, fetchImpl } = await buildService({
+      script: [
+        { status: 400, body: { error: { message: 'response_format json_schema is unsupported' } } },
+        { body: completionBody(planText) },
+      ],
+    })
+    const turn = await service.runTurn({ text: '把前左旋翼直径改到 900' })
+    expect(turn.status).toBe('ok')
+    expect(turn.commands).toHaveLength(1)
+    expect(fetchImpl.requests).toHaveLength(2)
+    expect(fetchImpl.requests[0]?.body['response_format']).toBeDefined()
+    expect(fetchImpl.requests[1]?.body['response_format']).toBeUndefined()
+    expect(gateway.applied).toEqual([])
+  })
+
+  it('联网搜索只使用当前问题，结果进入模型上下文并附带来源', async () => {
+    const queries: string[] = []
+    const webSearch: WebSearchPort = {
+      search: async query => {
+        queries.push(query)
+        return [{ title: 'NACA 资料', url: 'https://example.com/naca', snippet: '四位翼型几何资料' }]
+      },
+    }
+    const { service, fetchImpl } = await buildService({
+      script: [{ body: completionBody('NACA 2412 的末两位表示相对厚度。') }],
+      webSearch,
+    })
+    const turn = await service.runTurn({
+      text: '助手：旧对话\n\n当前请求：\n联网搜索 NACA 2412',
+      webSearch: true,
+      webSearchQuery: 'NACA 2412',
+    })
+    expect(queries).toEqual(['NACA 2412'])
+    expect(turn.status).toBe('capability_text_only')
+    expect(turn.assistantText).toContain('https://example.com/naca')
+    expect(JSON.stringify(fetchImpl.requests[0]?.body)).toContain('四位翼型几何资料')
+  })
+
+  it('理解设计走纯对话，不要求 JSON 计划也不返回空命令错误', async () => {
+    const { service, fetchImpl } = await buildService({
+      script: [{ body: completionBody('当前设计是带固定翼面的复合布局，主要从翼面和旋翼关系判断。') }],
+    })
+    const turn = await service.runTurn({
+      text: '用户：之前的对话\n\n当前请求：\nOK啊，理解一下设计',
+      webSearchQuery: 'OK啊，理解一下设计',
+    })
+    expect(turn.status).toBe('capability_text_only')
+    expect(turn.degraded).toBeUndefined()
+    expect(turn.assistantText).toContain('复合布局')
+    expect(fetchImpl.requests[0]?.body['response_format']).toBeUndefined()
+    expect(fetchImpl.requests[0]?.body['max_tokens']).toBe(4096)
+  })
+
+  it('联网失败后继续基于设计回答，并明确未实时核实', async () => {
+    const webSearch: WebSearchPort = { search: async () => { throw new Error('offline') } }
+    const { service } = await buildService({
+      script: [{ body: completionBody('从当前翼面看，这是固定翼布局；具体型号无法仅凭几何确认。') }],
+      webSearch,
+    })
+    const turn = await service.runTurn({
+      text: '当前面板上飞行器是什么构型，查一查',
+      webSearch: true,
+      webSearchQuery: '当前面板上飞行器是什么构型，查一查',
+    })
+    expect(turn.status).toBe('capability_text_only')
+    expect(turn.assistantText).toContain('未经实时检索核实')
+    expect(turn.assistantText).toContain('固定翼布局')
+  })
+
+  it('加桨请求不被联网搜索阻断', async () => {
+    const queries: string[] = []
+    const webSearch: WebSearchPort = { search: async query => { queries.push(query); throw new Error('不应调用') } }
+    const { service } = await buildService({ webSearch })
+    const turn = await service.runTurn({
+      text: '帮我给机头装一个三叶桨',
+      webSearch: true,
+      webSearchQuery: '帮我给机头装一个三叶桨',
+    })
+    expect(turn.status).toBe('ok')
+    expect(queries).toEqual([])
+  })
+
+  it('系统上下文包含可见三叶旋翼的必要创建参数', async () => {
+    const { service } = await buildService()
+    const prompt = service.buildSystemPrompt()
+    expect(prompt).toContain('fastlda.rot.prop')
+    expect(prompt).toContain('spinAxis:[0,0,1]')
+    expect(prompt).not.toContain('std.rotor.paddle')
+    expect(prompt).toContain('bladeCount=3')
+    expect(prompt).toContain('rotationDeg=[0,90,0]')
+    expect(prompt).toContain('机身长度/2+20')
+  })
+
   it('延后预览模式只返回校验后的命令，不在主进程伪造预览句柄', async () => {
     const { service, gateway } = await buildService({ deferPreview: true })
     const turn = await service.runTurn({ text: '把前左旋翼直径改到 900' })
@@ -525,5 +620,47 @@ describe('预览的接受 / 拒绝（04 §5.3）', () => {
     expect(decision.ok).toBe(false)
     expect(decision.status).toBe('not_found')
     expect(decision.mustRereadContext).toBe(false)
+  })
+})
+
+describe('真实能力探测与只读降级 · AAA', () => {
+  it('AAA: 只有实际 tool_call 才升级并保存工具能力', async () => {
+    // Arrange
+    const toolResponse = { choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: 'call_probe', type: 'function', function: { name: 'harness_ping', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('pong') }, { body: toolResponse }] })
+    const status = await service.getStatus()
+    // Act
+    const result = await service.testConnection(status.defaultProviderId!)
+    // Assert
+    expect(result.ok).toBe(true)
+    expect(result.learned?.changed).toEqual(['tools'])
+    expect(result.capabilities.tools).toBe('verified')
+    expect((await service.getStatus()).mode).toBe('tool_calls')
+    expect(fetchImpl.requests[1]?.body.tools).toHaveLength(1)
+  })
+
+  it('AAA: 普通文本不算工具验证，也不改变既有模式', async () => {
+    // Arrange
+    const { service } = await buildService({ script: [{ body: completionBody('pong') }, { body: completionBody('只是文本') }] })
+    const status = await service.getStatus()
+    // Act
+    const result = await service.testConnection(status.defaultProviderId!)
+    // Assert
+    expect(result.capabilities.tools).toBe('unverified')
+    expect(result.learned?.changed).toEqual([])
+    expect((await service.getStatus()).mode).toBe('json_plan')
+  })
+
+  it('AAA: 无工具通道的只读请求保留自然语言答案和诚实边界', async () => {
+    // Arrange
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('这是只读回答；本次未调用工具。') }] })
+    // Act
+    const result = await service.runTurn({ text: '只读分析当前设计；不要修改，也不要调用求解器。', mode: 'approval', sessionId: 'readonly' })
+    // Assert
+    expect(result.ok).toBe(true)
+    expect(result.assistantText).toBe('这是只读回答；本次未调用工具。')
+    expect(result.commands).toBeUndefined()
+    const messages = fetchImpl.requests[0]?.body.messages as { role: string; content: unknown }[]
+    expect(messages.some(message => message.role === 'system' && String(message.content).includes('不得声称本次调用了任何工具'))).toBe(true)
   })
 })

@@ -35,7 +35,7 @@ export interface CreateDocumentOptions {
 }
 
 /** 应用的默认 appVersion（与包版本分离；仅信息性）。 */
-export const DEFAULT_APP_VERSION = '0.1.0';
+export const DEFAULT_APP_VERSION = '1.0.0';
 
 /** 新建一份**空**设计文档（`revision = 0`，尚无任何部件）。 */
 export function createEmptyDocument(options: CreateDocumentOptions): FastLDADocument {

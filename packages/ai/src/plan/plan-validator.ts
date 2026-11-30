@@ -399,8 +399,8 @@ function checkPayloadSemantics(
         const component = ctx.lookup.getComponent(entry.componentId);
         if (component === null) continue;
 
-        if (!isScalarOrArrayValue(entry.value)) {
-          push('E_INVALID_PARAM', `参数 ${entry.param} 的值必须是标量或数值数组`, refs);
+        if (!isParamValue(entry.value)) {
+          push('E_INVALID_PARAM', `参数 ${entry.param} 的值必须是合法 JSON（数值有限；截面允许对象数组）`, refs);
           ok = false;
           continue;
         }
@@ -578,11 +578,13 @@ function checkPayloadSemantics(
   return ok;
 }
 
-function isScalarOrArrayValue(value: unknown): boolean {
+function isParamValue(value: unknown): boolean {
   if (typeof value === 'string' || typeof value === 'boolean') return true;
   if (typeof value === 'number') return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every((item) => typeof item === 'number' && Number.isFinite(item));
-  return false;
+  if (Array.isArray(value)) return value.every(isParamValue);
+  if (!isRecord(value)) return false;
+  // 与核心命令的 JSON 参数契约一致：对象数组承载截面；禁止原型污染键和非有限数。
+  return Object.entries(value).every(([key, item]) => key !== '__proto__' && key !== 'prototype' && key !== 'constructor' && isParamValue(item));
 }
 
 /** 便捷包装：校验失败抛 `AI_E_PLAN_INVALID`（把第一条错误放进消息，供上层降级提示） */

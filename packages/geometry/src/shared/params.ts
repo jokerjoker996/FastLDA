@@ -18,7 +18,7 @@ import { toVec3 } from './anchors.js'
 
 export type ParamMode = 'regenerate' | 'uniform_scale' | 'enum'
 
-export type ParamType = 'length' | 'number' | 'int' | 'enum' | 'bool' | 'vec3' | 'sections'
+export type ParamType = 'length' | 'number' | 'int' | 'enum' | 'string' | 'bool' | 'vec3' | 'sections'
 
 export interface ParamSpecBase {
   type: ParamType
@@ -51,6 +51,12 @@ export interface EnumParamSpec extends ParamSpecBase {
   values: readonly string[]
 }
 
+/** 稳定引用（例如翼型资产 ID），不把动态资产库硬编码成枚举。 */
+export interface StringParamSpec extends ParamSpecBase {
+  type: 'string'
+  default: string
+}
+
 export interface BoolParamSpec extends ParamSpecBase {
   type: 'bool'
   default: boolean
@@ -75,7 +81,7 @@ export interface SectionsParamSpec extends ParamSpecBase {
   maxSections?: number
 }
 
-export type ParamSpec = ScalarParamSpec | EnumParamSpec | BoolParamSpec | Vec3ParamSpec | SectionsParamSpec
+export type ParamSpec = ScalarParamSpec | EnumParamSpec | StringParamSpec | BoolParamSpec | Vec3ParamSpec | SectionsParamSpec
 
 export type ParamSchema = Record<string, ParamSpec>
 
@@ -161,6 +167,16 @@ export function resolveParams(
             `参数 \`${key}\` 必须是 ${spec.values.map((v) => `'${v}'`).join('|')} 之一，收到 ${describe(raw)}；已回退默认值`
           )
         )
+        values[key] = spec.default
+        continue
+      }
+      values[key] = raw
+      continue
+    }
+
+    if (spec.type === 'string') {
+      if (typeof raw !== 'string') {
+        issues.push(issue('PARAM_TYPE_MISMATCH', 'error', locator, `参数 \`${key}\` 需要字符串引用，收到 ${describe(raw)}；已回退默认值`))
         values[key] = spec.default
         continue
       }

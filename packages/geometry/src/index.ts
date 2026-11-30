@@ -374,6 +374,7 @@ export {
   buildBody,
   bodyDefinition
 } from './airframe/body.js'
+export { normalizeCustomLoop, rectangularBodySections, customSectionAt } from './airframe/custom-sections.js'
 
 export {
   MOTOR_TEMPLATE_ID,

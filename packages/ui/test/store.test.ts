@@ -236,6 +236,7 @@ describe('AI 预览（A-14 / A-15 / A-16）', () => {
     const session = bus.preview([setParamCommand('rot_1', 'diameter', 305)], { source: 'ai', baseRevision: 3 })
     if (!('id' in session)) throw new Error('预览未签发')
     const { store } = makeStore(bus, { ai: aiPortFrom(session) })
+    store.setAiPrompt('把两个旋翼直径改为 305')
     await store.requestAi()
     expect(store.getSnapshot().ai.preview?.previewId).toBe(session.id)
     store.applyAiPreview()
@@ -245,17 +246,67 @@ describe('AI 预览（A-14 / A-15 / A-16）', () => {
     store.dispose()
   })
 
+  it('用户授权后自动执行是一笔可撤销事务，并留下完整对话记录', async () => {
+    const bus = makeBus().bus
+    const session = bus.preview([setParamCommand('rot_1', 'diameter', 305)], { source: 'ai', baseRevision: 3 })
+    if (!('id' in session)) throw new Error('预览未签发')
+    const { store } = makeStore(bus, { ai: aiPortFrom(session) })
+    store.setAiOptions({ autoApply: true })
+    store.setAiPrompt('把两个旋翼直径改为 305')
+    await store.requestAi()
+    expect(bus.getDocument().components['rot_1']?.params['diameter']).toBe(305)
+    expect(bus.getDocument().revision).toBe(4)
+    expect(bus.historyDepth().undo).toBe(1)
+    expect(store.getSnapshot().ai.preview).toBeNull()
+    expect(store.getSnapshot().ai.messages.at(-1)?.text).toBe('修改已自动应用，可撤销。')
+    store.setAiPrompt('撤销')
+    await store.requestAi()
+    expect(bus.getDocument().components['rot_1']?.params['diameter']).toBe(254)
+    expect(bus.getDocument().revision).toBe(3)
+    store.dispose()
+  })
+
   it('拒绝预览不产生历史（A-14）', async () => {
     const bus = makeBus().bus
     const session = bus.preview([setParamCommand('rot_1', 'diameter', 305)], { source: 'ai', baseRevision: 3 })
     if (!('id' in session)) throw new Error('预览未签发')
     const { store } = makeStore(bus, { ai: aiPortFrom(session) })
+    store.setAiPrompt('把两个旋翼直径改为 305')
     await store.requestAi()
     store.rejectAiPreview()
     expect(store.getSnapshot().ai.preview).toBeNull()
     expect(bus.historyDepth().undo).toBe(0)
     expect(bus.getDocument().revision).toBe(3)
     expect(bus.previewCount()).toBe(0)
+    store.dispose()
+  })
+
+  it('Copilot 内置隔离操作不调用模型，也不修改设计版本', async () => {
+    const { store } = makeStore()
+    store.setAiPrompt('隔离前左旋翼')
+    await store.requestAi()
+    const snap = store.getSnapshot()
+    expect(snap.selection).toEqual(['rot_1'])
+    expect(snap.isolatedIds).toEqual(['rot_1'])
+    expect(snap.revision).toBe(3)
+    expect(snap.ai.messages.map(message => message.role)).toEqual(['user', 'assistant'])
+    expect(snap.ai.messages[1]?.text).toBe('已隔离前左旋翼。')
+    store.dispose()
+  })
+
+  it('普通问答进入对话记录，不伪造设计预览', async () => {
+    const { store } = makeStore(makeBus().bus, {
+      ai: {
+        isConfigured: () => true,
+        requestDesign: async () => ({ ok: true, answer: '当前有两个旋翼。' }),
+      },
+    })
+    store.setAiPrompt('当前有几个旋翼？')
+    await store.requestAi()
+    const snap = store.getSnapshot()
+    expect(snap.ai.preview).toBeNull()
+    expect(snap.ai.messages[1]?.text).toBe('当前有两个旋翼。')
+    expect(snap.ai.prompt).toBe('')
     store.dispose()
   })
 
@@ -309,6 +360,31 @@ describe('项目保存路径', () => {
     await store.save()
     expect(store.getSnapshot().dirty).toBe(true)
     expect(store.getSnapshot().notice?.text).toBe('已取消保存')
+    store.dispose()
+  })
+})
+
+
+describe('实验 STEP 导出提示', () => {
+  it('成功时明确提示网格转换边界', async () => {
+    const { store } = makeStore(makeBus().bus, {
+      desktop: {
+        async saveProject() { return { ok: true } },
+        async openProject() { return { ok: true } },
+        async exportGlb() { return { ok: true } },
+        async exportStep() { return { ok: true, path: 'D:\\models\\demo.step' } },
+      },
+    })
+    await store.exportStep()
+    expect(store.getSnapshot().notice?.text).toContain('网格转换部件保留三角面边界')
+    store.dispose()
+  })
+
+  it('缺少桌面能力时给出错误而不是白屏', async () => {
+    const { store } = makeStore()
+    await store.exportStep()
+    expect(store.getSnapshot().notice?.tone).toBe('error')
+    expect(store.getSnapshot().notice?.text).toContain('无法导出 STEP')
     store.dispose()
   })
 })

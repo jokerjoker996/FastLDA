@@ -12,8 +12,9 @@ import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
 // 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
 // 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
 import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
-import type { AiPort, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import type { AiAgentState, AiCapabilities, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
 import { prepareGlbExport, prepareStlExport } from './exchange'
+import { analyzeAttachments, type IncomingAttachmentLike } from './attachments'
 import type { CoreBackend } from './core'
 
 type Bridge = FastLdaApi
@@ -25,7 +26,7 @@ interface BridgeCache {
   aiStatusKnown: boolean
 }
 
-const cache: BridgeCache = { appVersion: '0.1.0', electron: null, aiConfigured: false, aiStatusKnown: false }
+const cache: BridgeCache = { appVersion: '1.0.0', electron: null, aiConfigured: false, aiStatusKnown: false }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
@@ -287,6 +288,33 @@ export function createDesktopPort(): DesktopPort {
         toExportResult(r, prepared.summary.partCount),
       )
     },
+    async exportStep(request: { document: DocumentLike }): Promise<FileDialogResult> {
+      try {
+        const { buildStepFromDocument } = await import('./step')
+        const built = await buildStepFromDocument(request.document)
+        const result = await callBridge((api) => api.io.exportStep({
+          bytes: built.bytes,
+          snapshot: { revision: request.document.revision },
+          fileNameBase: request.document.meta.name || 'FastLDA模型',
+        }))
+        const file = toFileResult(result, request.document)
+        if (file.ok) file.data = { exactPartIds: built.exactPartIds, meshPartIds: built.meshPartIds, warnings: built.warnings }
+        return file
+      } catch (error) {
+        return { ok: false, message: `STEP 生成失败：${error instanceof Error ? error.message : String(error)}`, code: 'E_STEP_SERIALIZE_FAILED' }
+      }
+    },
+    exportDesignData(request: {
+      document: DocumentLike
+      format: 'document-json' | 'tree-json' | 'components-csv' | 'airfoil-polars-json'
+      airfoilPolars?: Record<string, import('@fastlda/ui').AeroAirfoilPolarData>
+    }): Promise<FileDialogResult> {
+      return callBridge(api => api.io.exportDesignData({
+        document: request.document,
+        format: request.format,
+        airfoilPolars: request.airfoilPolars,
+      })).then(result => toFileResult(result, request.document))
+    },
     appInfo() {
       return cache.electron ? { version: cache.appVersion, electron: cache.electron } : { version: cache.appVersion }
     },
@@ -319,6 +347,17 @@ function previewFromValue(value: unknown, fallbackRevision: number): { id: strin
 
 /** `AiPort`：密钥永远不经渲染进程；预览由当前编辑器的唯一命令总线签发。 */
 export function createAiPort(backend?: CoreBackend): AiPort {
+  const readCapabilities = (value: unknown): AiCapabilities | null => {
+    const record = asRecord(value)
+    if (!record || typeof record.workspaceRoot !== 'string' || !Array.isArray(record.tools) || !Array.isArray(record.skills) || !Array.isArray(record.plugins)) return null
+    return record as unknown as AiCapabilities
+  }
+  const extensionResult = async (result: { ok: true; value: unknown } | { ok: false; message: string; code: string }) => {
+    if (!result.ok) return { ok: false as const, message: result.message }
+    const record = asRecord(result.value)
+    const capabilities = readCapabilities(asRecord(record?.capabilities) ?? result.value)
+    return capabilities ? { ok: true as const, capabilities, ...(record?.canceled === true ? { canceled: true } : {}) } : { ok: false as const, message: '扩展状态返回格式无效' }
+  }
   return {
     isConfigured: () => cache.aiStatusKnown && cache.aiConfigured,
     async configure(input) {
@@ -328,40 +367,51 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       return primed.aiConfigured ? { ok: true } : { ok: false, message: '模型配置尚未生效', code: 'AI_E_NOT_CONFIGURED' }
     },
     async requestDesign(input) {
-      const result = await callBridge((api) =>
-        api.ai.suggestCommands({
-          prompt: input.prompt,
-          selection: input.selection,
-          revision: input.revision,
-          document: backend?.rawDocument(),
-        }),
-      )
+      const rawDocument = asRecord(backend?.rawDocument())
+      const document = input.includeDesign === false && rawDocument
+        ? { schema: rawDocument.schema, revision: rawDocument.revision, documentId: rawDocument.documentId, meta: { name: '未提供设计上下文' }, components: {} }
+        : rawDocument
+      const result = await callBridge((api) => api.ai.suggestCommands({
+        prompt: input.prompt,
+        selection: input.includeDesign === false ? [] : input.selection,
+        revision: input.revision,
+        document,
+        webSearch: input.webSearch === true,
+        webSearchQuery: input.searchQuery ?? input.prompt,
+        mode: input.mode ?? 'approval',
+        ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(input.enabledTools ? { enabledTools: input.enabledTools } : {}),
+        ...(input.history ? { history: input.history } : {}),
+        ...(input.attachmentContext ? { attachmentContext: input.attachmentContext } : {}),
+      }))
       if (!result.ok) return { ok: false, message: result.message, code: result.code }
       const response = asRecord(result.value)
-      if (response?.['ok'] === false) {
-        const degraded = asRecord(response['degraded'])
+      const aiRunId = typeof response?.aiRunId === 'string' ? response.aiRunId : undefined
+      const plan = asRecord(response?.plan) && typeof asRecord(response?.plan)?.id === 'string' ? response?.plan as AiPlanCard : undefined
+      const planField = plan ? { plan } : {}
+      const assistantText = typeof response?.assistantText === 'string' ? response.assistantText.trim() : ''
+      const status = typeof response?.status === 'string' ? response.status : ''
+      if (response?.ok === false) {
+        if (assistantText && status !== 'invalid_plan') return { ok: true, answer: assistantText, ...(aiRunId ? { aiRunId } : {}), ...planField }
+        const degraded = asRecord(response.degraded)
+        const issues = Array.isArray(response.issues) ? response.issues : []
+        const issueMessage = issues.map(issue => asRecord(issue)?.message).find(message => typeof message === 'string')
+        const baseMessage = typeof degraded?.message === 'string' ? degraded.message : 'AI 未能完成任务'
         return {
           ok: false,
-          message: typeof degraded?.['message'] === 'string' ? degraded['message'] : 'AI 未能生成设计预览',
-          code: typeof degraded?.['code'] === 'string' ? degraded['code'] : 'AI_E_TURN_FAILED',
+          message: typeof issueMessage === 'string' ? `${baseMessage}：${issueMessage}` : baseMessage,
+          code: typeof degraded?.code === 'string' ? degraded.code : 'AI_E_TURN_FAILED',
+          ...(typeof degraded?.hint === 'string' ? { hint: degraded.hint } : {}),
         }
       }
       const preview = previewFromValue(result.value, input.revision)
       if (!preview || preview.commands.length === 0) {
-        return { ok: false, message: 'AI 未返回可执行的命令', code: 'E_PREVIEW_NOT_FOUND' }
+        if (assistantText) return { ok: true, answer: assistantText, ...(aiRunId ? { aiRunId } : {}), ...planField }
+        return { ok: false, message: 'AI 未返回可执行内容', code: 'E_PREVIEW_NOT_FOUND' }
       }
-      const session = backend?.commandBus.preview?.(preview.commands, {
-        source: 'ai',
-        baseRevision: input.revision,
-        label: preview.summary,
-      })
-      if (session && 'ok' in session) {
-        return {
-          ok: false,
-          message: session.error?.message ?? '当前设计不接受这组命令',
-          code: session.error?.code ?? 'E_PREVIEW_NOT_FOUND',
-        }
-      }
+      const session = backend?.commandBus.preview?.(preview.commands, { source: 'ai', baseRevision: input.revision, label: preview.summary })
+      if (session && 'ok' in session) return { ok: false, message: session.error?.message ?? '当前设计不接受这组命令', code: session.error?.code ?? 'E_PREVIEW_NOT_FOUND' }
       if (session) {
         preview.id = session.id
         preview.baseRevision = session.baseRevision
@@ -369,14 +419,175 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       }
       if (!preview.id) return { ok: false, message: '当前命令层无法创建预览', code: 'E_PREVIEW_NOT_FOUND' }
       return {
-        ok: true,
+        ok: true, ...(aiRunId ? { aiRunId } : {}), ...planField,
         preview: {
-          previewId: preview.id,
-          baseRevision: preview.baseRevision,
-          summary: preview.summary,
-          affectedIds: preview.affectedIds,
-          commands: preview.commands,
+          previewId: preview.id, baseRevision: preview.baseRevision, summary: preview.summary,
+          affectedIds: preview.affectedIds, commands: preview.commands,
+          ...(session && !('ok' in session) && session.diff ? { diff: session.diff } : {}),
         },
+      }
+    },
+    async getCapabilities() {
+      const result = await callBridge(api => api.ai.capabilities())
+      if (!result.ok) return { ok: false, message: result.message, code: result.code }
+      const capabilities = readCapabilities(result.value)
+      return capabilities ? { ok: true, capabilities } : { ok: false, message: '能力清单格式无效', code: 'E_CAPABILITY_MALFORMED' }
+    },
+    async testConnection() {
+      const result = await callBridge(api => api.ai.testConnection())
+      if (!result.ok) return { ok: false, message: result.message, code: result.code }
+      const record = asRecord(result.value)
+      const probe = asRecord(record?.probe)
+      const learned = asRecord(record?.learned)
+      return {
+        ok: record?.ok === true && probe?.ok === true,
+        message: typeof learned?.message === 'string' ? learned.message : typeof probe?.message === 'string' ? probe.message : record?.ok === true ? '连接正常' : '连接测试失败',
+        ...(typeof probe?.latencyMs === 'number' ? { latencyMs: probe.latencyMs } : {}),
+        ...(typeof probe?.errorCode === 'string' ? { code: probe.errorCode } : {}),
+      }
+    },
+    subscribe(listener: (event: AiRunEvent) => void) {
+      if (!getDesktopBridge()) return () => undefined
+      let active = true
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const poll = async (): Promise<void> => {
+        const result = await callBridge(api => api.ai.events())
+        if (result.ok) {
+          const events = asRecord(result.value)?.events
+          if (Array.isArray(events)) for (const event of events) {
+            if (asRecord(event) && typeof asRecord(event)?.type === 'string') listener(event as AiRunEvent)
+          }
+        }
+        if (active) timer = setTimeout(() => void poll(), 120)
+      }
+      void poll()
+      return () => { active = false; if (timer) clearTimeout(timer) }
+    },
+    async resolveApproval(approvalId, approved) {
+      const result = await callBridge(api => api.ai.approve({ approvalId, approved }))
+      return result.ok && asRecord(result.value)?.resolved === true
+    },
+    async cancel(aiRunId) {
+      const result = await callBridge(api => api.ai.cancel({ aiRunId }))
+      return result.ok && asRecord(result.value)?.cancelled === true
+    },
+    async respondNative(callId, result) {
+      const response = await callBridge(api => api.ai.nativeResponse({ callId, result }))
+      return response.ok && asRecord(response.value)?.resolved === true
+    },
+    async setWorkspace() { return extensionResult(await callBridge(api => api.ai.setWorkspace({}))) },
+    async setExtension(kind, id, enabled) { return extensionResult(await callBridge(api => api.ai.setExtension({ kind, id, enabled }))) },
+    async installSkill() { return extensionResult(await callBridge(api => api.ai.installSkill())) },
+    async installPlugin() { return extensionResult(await callBridge(api => api.ai.installPlugin())) },
+    async saveSession(session) {
+      const result = await callBridge(api => api.ai.session({ action: 'save', session }))
+      return result.ok
+    },
+    async listSessions() {
+      const result = await callBridge(api => api.ai.session({ action: 'list' }))
+      const sessions = asRecord(result.ok ? result.value : null)?.sessions
+      return Array.isArray(sessions) ? sessions as AiSessionSummary[] : []
+    },
+    async loadSession(id) {
+      const result = await callBridge(api => api.ai.session(id ? { action: 'load', id } : { action: 'latest' }))
+      const session = asRecord(result.ok ? result.value : null)?.session
+      return session ? session as AiSessionData : null
+    },
+    async listCheckpoints(runId) {
+      const result = await callBridge(api => api.ai.checkpoints({ action: 'list', ...(runId ? { runId } : {}) }))
+      const checkpoints = asRecord(result.ok ? result.value : null)?.checkpoints
+      return Array.isArray(checkpoints) ? checkpoints as AiCheckpointSummary[] : []
+    },
+    async getCheckpoint(id) {
+      const result = await callBridge(api => api.ai.checkpoints({ action: 'get', id }))
+      const checkpoint = asRecord(result.ok ? result.value : null)?.checkpoint
+      return checkpoint ? checkpoint as AiCheckpointDetail : null
+    },
+    async restoreCheckpoint(input, sessionId) {
+      const result = await callBridge(api => api.ai.checkpoints({ action: 'restore', ...input, sessionId }))
+      const outcome = asRecord(asRecord(result.ok ? result.value : null)?.result)
+      return { ok: result.ok && outcome?.ok !== false, ...(outcome?.message ? { message: String(outcome.message) } : {}) }
+    },
+    async listMcpServers() {
+      const result = await callBridge(api => api.ai.mcp({ action: 'list' }))
+      const servers = asRecord(result.ok ? result.value : null)?.servers
+      return Array.isArray(servers) ? servers as McpServerState[] : []
+    },
+    async addMcpServer(server) {
+      const result = await callBridge(api => api.ai.mcp({ action: 'add', server }))
+      const servers = asRecord(result.ok ? result.value : null)?.servers
+      return { ok: result.ok, servers: Array.isArray(servers) ? servers as McpServerState[] : [], ...(!result.ok ? { message: result.message } : {}) }
+    },
+    async connectMcp(id) {
+      const result = await callBridge(api => api.ai.mcp({ action: 'connect', id }))
+      const listed = result.ok ? await this.listMcpServers?.() ?? [] : []
+      return { ok: result.ok, servers: listed, ...(!result.ok ? { message: result.message } : {}) }
+    },
+    async removeMcp(id) {
+      const result = await callBridge(api => api.ai.mcp({ action: 'remove', id }))
+      const servers = asRecord(result.ok ? result.value : null)?.servers
+      return Array.isArray(servers) ? servers as McpServerState[] : []
+    },
+    async setMcpEnabled(id, enabled) {
+      const result = await callBridge(api => api.ai.mcp({ action: 'enable', id, enabled }))
+      const servers = asRecord(result.ok ? result.value : null)?.servers
+      return Array.isArray(servers) ? servers as McpServerState[] : []
+    },
+    async updatePlan(id, status) {
+      const result = await callBridge(api => api.ai.plan({ action: 'status', id, status }))
+      const plan = asRecord(result.ok ? result.value : null)?.plan
+      return plan ? plan as AiPlanCard : null
+    },
+    async listTerminals() {
+      const result = await callBridge(api => api.ai.terminal({ action: 'list' }))
+      const terminals = asRecord(result.ok ? result.value : null)?.terminals
+      return Array.isArray(terminals) ? terminals as AiTerminalSession[] : []
+    },
+    async openTerminal(title) {
+      const result = await callBridge(api => api.ai.terminal({ action: 'open', ...(title ? { title } : {}) }))
+      const terminal = asRecord(result.ok ? result.value : null)?.terminal
+      return terminal ? terminal as AiTerminalSession : null
+    },
+    async readTerminal(id, offset = 0) {
+      const result = await callBridge(api => api.ai.terminal({ action: 'read', id, offset }))
+      return result.ok ? result.value as AiTerminalOutput : null
+    },
+    async writeTerminal(id, data) {
+      const result = await callBridge(api => api.ai.terminal({ action: 'write', id, data }))
+      return result.ok && asRecord(result.value)?.written === true
+    },
+    async closeTerminal(id) {
+      const result = await callBridge(api => api.ai.terminal({ action: 'close', id }))
+      return result.ok && asRecord(result.value)?.closed === true
+    },
+    async listAgents(sessionId) {
+      const result = await callBridge(api => api.ai.agents({ action: 'list', sessionId }))
+      const agents = asRecord(result.ok ? result.value : null)?.agents
+      return Array.isArray(agents) ? agents as AiAgentState[] : []
+    },
+    async launchAgent(role, task, sessionId, mode) {
+      const result = await callBridge(api => api.ai.agents({ action: 'launch', role, task, sessionId, mode, document: backend?.rawDocument() }))
+      const agent = asRecord(result.ok ? result.value : null)?.agent
+      return agent ? agent as AiAgentState : null
+    },
+    async postAgent(to, body, sessionId) {
+      const result = await callBridge(api => api.ai.agents({ action: 'post', to, body, sessionId }))
+      return result.ok && Boolean(asRecord(result.value)?.message)
+    },
+    async cancelAgent(id) {
+      const result = await callBridge(api => api.ai.agents({ action: 'cancel', id }))
+      return result.ok && asRecord(result.value)?.cancelled === true
+    },
+    async importAttachments(files, document) {
+      const result = await callBridge(api => api.ai.importAttachments(files ? { files } : {}))
+      if (!result.ok) return { ok: false, message: result.message, code: result.code }
+      if (!Array.isArray(result.value)) return { ok: false, message: '附件收件结果格式无效', code: 'E_ATTACHMENT_MALFORMED' }
+      try {
+        const current = document ?? backend?.rawDocument() as DocumentLike | undefined
+        if (!current) return { ok: false, message: '当前设计不可用', code: 'E_DOCUMENT_UNAVAILABLE' }
+        return { ok: true, attachments: await analyzeAttachments(result.value as IncomingAttachmentLike[], current) }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error), code: 'E_ATTACHMENT_ANALYSIS_FAILED' }
       }
     },
   }

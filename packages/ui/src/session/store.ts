@@ -14,8 +14,22 @@
  */
 
 import type {
+  AiActivity,
+  AiAgentState,
+  AiApprovalRequest,
+  AiCapabilities,
   AiPreviewLike,
+  AiRunEvent,
+  AiCheckpointSummary,
+  AiPlanCard,
+  AiSessionSummary,
+  AeroAirfoilPolarData,
+  AeroWorkspaceSetup,
   CheckReportLike,
+  CopilotAttachment,
+  CopilotAttachmentInput,
+  CopilotEffort,
+  CopilotMode,
   CommandBusPort,
   CommandResultLike,
   ComponentId,
@@ -23,10 +37,12 @@ import type {
   DragHandlePort,
   EditorPorts,
   HistoryEntryLike,
+  McpServerState,
   UiCommand,
 } from '../ports'
 import { DEFAULT_CAMERA, fitView as fitCamera, orbitBy, panBy, standardView, zoomBy, type OrbitCamera, type StandardView, type ViewportSize } from '../scene/camera'
 import { buildScene, selectionBounds } from '../scene/sceneModel'
+import { reduceAgentEvent } from './agent-state'
 import type { AxisId, GizmoMode, GizmoSpace } from '../interaction/transform'
 import { bottomFromResult, clampBottomLine, messageForError, summarizeChecks, type BottomMessage } from '../commands/messages'
 import { ancestorIds } from '../tree/deriveTree'
@@ -42,6 +58,7 @@ export interface PanelState {
   leftWidth: number
   rightWidth: number
   aiOpen: boolean
+  aeroOpen: boolean
   helpOpen: boolean
   helpAnchor: string | null
   leftTab: 'tree' | 'tag'
@@ -56,11 +73,36 @@ export interface DragState {
   hudText: string
 }
 
+export interface AiChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+}
+
 export interface AiState {
   busy: boolean
   prompt: string
   preview: AiPreviewLike | null
+  currentPlan: AiPlanCard | null
   message: string | null
+  messages: AiChatMessage[]
+  webSearchEnabled: boolean
+  includeDesign: boolean
+  includeHistory: boolean
+  autoApply: boolean
+  mode: CopilotMode
+  reasoningEffort: CopilotEffort
+  sessionId: string
+  currentRunId: string | null
+  streamingText: string | null
+  activities: AiActivity[]
+  pendingApproval: AiApprovalRequest | null
+  capabilities: AiCapabilities | null
+  attachments: CopilotAttachment[]
+  sessions: AiSessionSummary[]
+  checkpoints: AiCheckpointSummary[]
+  mcpServers: McpServerState[]
+  agents: AiAgentState[]
 }
 
 export interface EditorSnapshot {
@@ -117,6 +159,7 @@ function defaultPanels(overrides?: Partial<PanelState>): PanelState {
     leftWidth: 260,
     rightWidth: 320,
     aiOpen: false,
+    aeroOpen: false,
     helpOpen: false,
     helpAnchor: null,
     leftTab: 'tree',
@@ -134,11 +177,17 @@ export class EditorStore {
   private snap: EditorSnapshot
   private readonly listeners = new Set<() => void>()
   private unsubscribeDoc: () => void
+  private unsubscribeAi: (() => void) | null = null
   private dragHandle: DragHandlePort | null = null
+  private aiMessageSequence = 0
+  private aiActivitySequence = 0
+  private aiPersistTimer: ReturnType<typeof setTimeout> | null = null
+  private aiRestoreAttempted = false
 
   constructor(opts: EditorStoreOptions) {
     this.ports = opts.ports
     const doc = opts.ports.document.getDocument()
+    const now = opts.ports.now ?? Date.now
     this.snap = {
       document: doc,
       candidate: null,
@@ -161,7 +210,12 @@ export class EditorStore {
       notice: null,
       drag: null,
       checks: null,
-      ai: { busy: false, prompt: '', preview: null, message: null },
+      ai: {
+        busy: false, prompt: '', preview: null, currentPlan: null, message: null, messages: [],
+        webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
+        mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`,
+        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], checkpoints: [], mcpServers: [], agents: [],
+      },
       canUndo: opts.ports.bus.canUndo?.() ?? false,
       canRedo: opts.ports.bus.canRedo?.() ?? false,
       dirty: false,
@@ -170,10 +224,13 @@ export class EditorStore {
       focusedParam: null,
     }
     this.unsubscribeDoc = opts.ports.document.subscribe(() => this.onDocumentChanged())
+    this.unsubscribeAi = opts.ports.ai?.subscribe?.(event => this.onAiEvent(event)) ?? null
   }
 
   dispose(): void {
     this.unsubscribeDoc()
+    this.unsubscribeAi?.()
+    if (this.aiPersistTimer) clearTimeout(this.aiPersistTimer)
     this.listeners.clear()
   }
 
@@ -624,6 +681,43 @@ export class EditorStore {
     }
   }
 
+  async exportStep(): Promise<void> {
+    const exportStep = this.ports.desktop?.exportStep
+    if (!exportStep) {
+      this.notice({ text: '当前环境无法导出 STEP', tone: 'error', helpAnchor: 'help/errors/io' }, false)
+      return
+    }
+    try {
+      this.notice({ text: '正在生成 STEP，首次使用需加载 CAD 内核…', tone: 'info' }, false)
+      const result = await exportStep({ document: this.ports.document.getDocument() })
+      if (!result.ok) {
+        this.notice({ text: clampBottomLine(result.message || 'STEP 导出失败'), tone: 'error', helpAnchor: 'help/errors/io' }, false)
+        return
+      }
+      this.notice({ text: '已导出 STEP（实验；网格转换部件保留三角面边界）', tone: 'info' }, false)
+    } catch {
+      this.notice({ text: 'STEP 导出失败', tone: 'error', helpAnchor: 'help/errors/io' }, false)
+    }
+  }
+
+  async exportDesignData(format: 'document-json' | 'tree-json' | 'components-csv' | 'airfoil-polars-json', airfoilPolars?: Record<string, AeroAirfoilPolarData>): Promise<void> {
+    const exportData = this.ports.desktop?.exportDesignData
+    if (!exportData) {
+      this.notice({ text: '当前环境无法导出设计数据', tone: 'error', helpAnchor: 'help/errors/io' }, false)
+      return
+    }
+    try {
+      const result = await exportData({ document: this.ports.document.getDocument(), format, airfoilPolars })
+      if (!result.ok) {
+        this.notice({ text: clampBottomLine(result.message || '设计数据导出失败'), tone: 'error', helpAnchor: 'help/errors/io' }, false)
+        return
+      }
+      this.notice({ text: '已导出设计数据', tone: 'info' }, false)
+    } catch {
+      this.notice({ text: '设计数据导出失败', tone: 'error', helpAnchor: 'help/errors/io' }, false)
+    }
+  }
+
   setFileName(name: string | null): void {
     this.set({ fileName: name })
   }
@@ -634,48 +728,538 @@ export class EditorStore {
     this.set({ ai: { ...this.snap.ai, prompt } })
   }
 
+  setAiOptions(patch: Partial<Pick<AiState, 'webSearchEnabled' | 'includeDesign' | 'includeHistory' | 'autoApply' | 'mode' | 'reasoningEffort'>>): void {
+    const mode = patch.mode ?? this.snap.ai.mode
+    const autoApply = patch.mode === undefined ? patch.autoApply ?? this.snap.ai.autoApply : mode === 'auto' || mode === 'develop'
+    this.set({ ai: { ...this.snap.ai, ...patch, mode, autoApply } })
+    this.persistAiSession()
+  }
+
+  private appendAiMessage(role: 'user' | 'assistant', text: string): void {
+    const clean = text.trim()
+    if (!clean) return
+    this.aiMessageSequence += 1
+    const message = { id: `chat_${this.aiMessageSequence}`, role, text: clean }
+    this.set({ ai: { ...this.snap.ai, messages: [...this.snap.ai.messages, message].slice(-40) } })
+    this.persistAiSession()
+  }
+
+  private persistAiSession(): void {
+    const save = this.ports.ai?.saveSession
+    if (!save) return
+    if (this.aiPersistTimer) clearTimeout(this.aiPersistTimer)
+    this.aiPersistTimer = setTimeout(() => {
+      const ai = this.snap.ai
+      const title = ai.messages.find(message => message.role === 'user')?.text.slice(0, 100) ?? '新会话'
+      void save({ id: ai.sessionId, title, mode: ai.mode, reasoningEffort: ai.reasoningEffort, messages: ai.messages, activities: ai.activities, attachments: ai.attachments })
+        .then(ok => { if (!ok) this.set({ ai: { ...this.snap.ai, message: '会话保存失败；当前对话仍可继续。' } }) })
+        .catch(error => this.set({ ai: { ...this.snap.ai, message: `会话保存失败：${error instanceof Error ? error.message : String(error)}` } }))
+    }, 250)
+  }
+
+  async restoreLatestAiSession(): Promise<void> {
+    if (this.aiRestoreAttempted) return
+    this.aiRestoreAttempted = true
+    const load = this.ports.ai?.loadSession
+    if (!load) return
+    const session = await load()
+    if (session && this.snap.ai.messages.length === 0) this.applyAiSession(session)
+    await this.refreshAiSessions()
+  }
+
+  async loadAiSession(id: string): Promise<void> {
+    const load = this.ports.ai?.loadSession
+    if (!load) return
+    const session = await load(id)
+    if (session) this.applyAiSession(session)
+    else this.set({ ai: { ...this.snap.ai, message: '会话不存在或已损坏' } })
+  }
+
+  private applyAiSession(session: { id: string; mode: CopilotMode; reasoningEffort: CopilotEffort; messages: AiChatMessage[]; activities: AiActivity[]; attachments: CopilotAttachment[] }): void {
+    if (this.snap.ai.preview) this.ports.bus.rejectPreview?.(this.snap.ai.preview.previewId)
+    this.aiMessageSequence = Math.max(this.aiMessageSequence, session.messages.length)
+    this.set({ ai: {
+      ...this.snap.ai, sessionId: session.id, mode: session.mode, reasoningEffort: session.reasoningEffort,
+      autoApply: session.mode === 'auto' || session.mode === 'develop', messages: session.messages,
+      activities: session.activities, attachments: session.attachments, busy: false, currentRunId: null, streamingText: null,
+      pendingApproval: null, preview: null, currentPlan: null, message: null, agents: [],
+    } })
+  }
+
+  async refreshAiSessions(): Promise<void> {
+    const sessions = await this.ports.ai?.listSessions?.()
+    if (sessions) this.set({ ai: { ...this.snap.ai, sessions } })
+  }
+
+  async refreshAiCheckpoints(runId?: string): Promise<void> {
+    const checkpoints = await this.ports.ai?.listCheckpoints?.(runId)
+    if (checkpoints) this.set({ ai: { ...this.snap.ai, checkpoints } })
+  }
+
+  async restoreAiCheckpoint(input: { id?: string; runId?: string }): Promise<void> {
+    const restore = this.ports.ai?.restoreCheckpoint
+    if (!restore) return
+    const result = await restore(input, this.snap.ai.sessionId)
+    this.set({ ai: { ...this.snap.ai, message: result.ok ? '检查点已恢复；反向变更也已保存。' : result.message ?? '检查点恢复失败' } })
+    await this.refreshAiCheckpoints()
+  }
+
+  async refreshMcpServers(): Promise<void> {
+    const servers = await this.ports.ai?.listMcpServers?.()
+    if (servers) this.set({ ai: { ...this.snap.ai, mcpServers: servers } })
+  }
+
+  async addMcpServer(server: McpServerState['config']): Promise<void> {
+    const add = this.ports.ai?.addMcpServer
+    if (!add) return
+    const result = await add(server)
+    this.set({ ai: { ...this.snap.ai, mcpServers: result.servers, message: result.ok ? 'MCP 服务器已保存；连接后才会发现工具。' : result.message ?? 'MCP 配置失败' } })
+  }
+
+  async connectMcpServer(id: string): Promise<void> {
+    const connect = this.ports.ai?.connectMcp
+    if (!connect) return
+    const result = await connect(id)
+    this.set({ ai: { ...this.snap.ai, mcpServers: result.servers, message: result.ok ? null : result.message ?? 'MCP 连接失败' } })
+    await this.refreshAiCapabilities()
+  }
+
+  async removeMcpServer(id: string): Promise<void> {
+    const servers = await this.ports.ai?.removeMcp?.(id)
+    if (servers) this.set({ ai: { ...this.snap.ai, mcpServers: servers } })
+  }
+
+  async setMcpServerEnabled(id: string, enabled: boolean): Promise<void> {
+    const servers = await this.ports.ai?.setMcpEnabled?.(id, enabled)
+    if (servers) this.set({ ai: { ...this.snap.ai, mcpServers: servers } })
+  }
+
+  async refreshAiAgents(): Promise<void> {
+    const agents = await this.ports.ai?.listAgents?.(this.snap.ai.sessionId)
+    if (agents?.length) this.set({ ai: { ...this.snap.ai, agents: agents.map(agent => {
+      const messages = this.snap.ai.agents.find(item => item.id === agent.id)?.messages
+      return messages ? { ...agent, messages } : agent
+    }) } })
+  }
+
+  async launchAiAgent(role: AiAgentState['role']): Promise<void> {
+    const fallback = role === 'modeling' ? '分析当前设计并提出一个可审查的参数化建模修改' : role === 'solver' ? '读取配置，运行实际支持的计算并报告结果边界' : '独立检查当前设计并指出缺失证据'
+    const agent = await this.ports.ai?.launchAgent?.(role, this.snap.ai.prompt.trim() || fallback, this.snap.ai.sessionId, this.snap.ai.mode)
+    if (!agent) {
+      this.set({ ai: { ...this.snap.ai, message: '子智能体服务不可用或任务未创建' } })
+      return
+    }
+    const agents = [...this.snap.ai.agents.filter(item => item.id !== agent.id), agent]
+    this.set({ ai: { ...this.snap.ai, agents, message: null } })
+  }
+
+  async postAiAgent(to: string, body: string): Promise<void> {
+    const posted = await this.ports.ai?.postAgent?.(to, body, this.snap.ai.sessionId)
+    if (!posted) this.set({ ai: { ...this.snap.ai, message: '协作消息未发送，请检查目标是否存在' } })
+  }
+
+  async cancelAiAgent(id: string): Promise<void> {
+    await this.ports.ai?.cancelAgent?.(id)
+    await this.refreshAiAgents()
+  }
+
+  private previewAgentCommands(agent: AiAgentState): void {
+    if (!agent.commands?.length || this.snap.ai.mode === 'plan') return
+    if (this.snap.ai.preview) {
+      this.set({ ai: { ...this.snap.ai, message: '已有待审查预览；处理后可重新读取子智能体命令。' } })
+      return
+    }
+    const session = this.ports.bus.preview?.(agent.commands, { source: 'ai', baseRevision: agent.baseRevision ?? this.snap.revision, label: `子智能体：${agent.task}` })
+    if (!session) {
+      this.set({ ai: { ...this.snap.ai, message: '当前命令层无法预览子智能体命令' } })
+      return
+    }
+    if ('ok' in session) {
+      this.set({ ai: { ...this.snap.ai, message: session.error?.message ?? '子智能体命令未通过校验' } })
+      return
+    }
+    this.set({ ai: { ...this.snap.ai, preview: { previewId: session.id, baseRevision: session.baseRevision, summary: agent.result || agent.task, affectedIds: [...(session.affectedIds ?? [])], commands: agent.commands, ...(session.diff ? { diff: session.diff } : {}) } } })
+    if (this.snap.ai.autoApply) this.applyAiPreview(true)
+  }
+
+  private onAiEvent(event: AiRunEvent): void {
+    if (event.sessionId && event.sessionId !== this.snap.ai.sessionId) return
+    if (event.type.startsWith('agent.')) {
+      const previous = this.snap.ai.agents.find(item => item.id === event.agentId)
+      const agent = reduceAgentEvent(previous, event)
+      if (!agent) return
+      const agents = [...this.snap.ai.agents.filter(item => item.id !== agent.id), agent].sort((a, b) => a.id.localeCompare(b.id))
+      this.set({ ai: { ...this.snap.ai, agents } })
+      if (event.type === 'agent.completed') this.previewAgentCommands(agent)
+      this.persistAiSession()
+      return
+    }
+    if (event.type === 'native.call') {
+      void this.executeNativeCall(event)
+      return
+    }
+    if (event.type === 'run.started') {
+      this.set({ ai: { ...this.snap.ai, busy: true, currentRunId: event.aiRunId, streamingText: null, message: null } })
+      return
+    }
+    if (event.type === 'model.delta') {
+      this.set({ ai: { ...this.snap.ai, streamingText: `${this.snap.ai.streamingText ?? ''}${event.message ?? ''}` } })
+      return
+    }
+    if (event.type === 'approval.requested' && event.approvalId && event.toolName) {
+      this.set({ ai: { ...this.snap.ai, pendingApproval: {
+        approvalId: event.approvalId, aiRunId: event.aiRunId, toolName: event.toolName,
+        summary: event.summary ?? event.toolName, args: event.args ?? {},
+      } } })
+    } else if (event.type === 'approval.resolved') {
+      this.set({ ai: { ...this.snap.ai, pendingApproval: null } })
+    }
+    if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+      this.set({ ai: {
+        ...this.snap.ai, busy: false, currentRunId: null, streamingText: null, pendingApproval: null,
+        message: event.type === 'run.failed' ? event.error?.message ?? this.snap.ai.message : this.snap.ai.message,
+      } })
+      this.persistAiSession()
+    }
+    if (event.type === 'model.started' || event.type === 'model.completed' || event.type === 'tool.started' || event.type === 'tool.completed' || event.type === 'tool.failed' || event.type === 'notice') {
+      const id = event.callId ? `tool:${event.callId}` : `activity:${++this.aiActivitySequence}`
+      const summary = event.summary ?? event.message ?? (event.toolName ? `${event.toolName} · ${event.type.endsWith('started') ? '执行中' : event.type.endsWith('completed') ? '完成' : '失败'}` : event.type)
+      let detail = event.error ? `${event.error.code}: ${event.error.message}${event.error.hint ? `\n${event.error.hint}` : ''}` : undefined
+      if (!detail && event.result !== undefined) {
+        try { detail = JSON.stringify(event.result, null, 2).slice(0, 3000) } catch { detail = String(event.result).slice(0, 1000) }
+      }
+      const activity: AiActivity = {
+        id, type: event.type, ...(event.toolName ? { toolName: event.toolName } : {}),
+        status: event.status ?? (event.type.endsWith('failed') ? 'error' : event.type.endsWith('started') ? 'running' : 'ok'),
+        summary, ...(detail ? { detail } : {}), timestampMs: event.timestampMs,
+      }
+      const activities = [...this.snap.ai.activities]
+      const index = activities.findIndex(item => item.id === id)
+      if (index >= 0) activities[index] = { ...activities[index]!, ...activity }
+      else activities.push(activity)
+      this.set({ ai: { ...this.snap.ai, activities: activities.slice(-60) } })
+    }
+  }
+
+  private async executeNativeCall(event: AiRunEvent): Promise<void> {
+    const respond = this.ports.ai?.respondNative
+    if (!event.callId || !event.toolName || !respond) return
+    let response: unknown
+    try {
+      const name = event.toolName
+      const args = event.args ?? {}
+      if (name.startsWith('aero.')) {
+        const workspace = this.ports.aeroWorkspace
+        if (!workspace) throw new Error('E_AERO_UNAVAILABLE: 当前环境未接入共享计算工作区')
+        if (name === 'aero.get_capabilities') {
+          response = { modes: ['hybrid', 'panel3d', 'panel3d-lifting'], features: ['VLM', 'BEM', 'source-panel', 'XFOIL', 'visualization'], progress: true, cancellation: true, boundaries: ['低阶概念分析，不是高保真 CFD', '结果绑定设计 revision', '失速和缺数据必须保留警示'] }
+        } else if (name === 'aero.get_setup') {
+          const current = workspace.getSnapshot()
+          response = { setup: current.setup, loadedPolarCount: Object.keys(current.loadedPolars ?? {}).length, busy: current.busy }
+        } else if (name === 'aero.propose_setup') {
+          const source = typeof args.setup === 'object' && args.setup !== null ? args.setup as Record<string, unknown> : {}
+          const allowed = ['speedMps', 'angleOfAttackDeg', 'temperatureC', 'pressureKpa', 'rpm', 'spanwisePanels', 'chordwisePanels', 'meshQuality', 'solverMode', 'useAirfoilPolars', 'polarNCrit']
+          const patch = Object.fromEntries(allowed.filter(key => source[key] !== undefined).map(key => [key, source[key]])) as Partial<AeroWorkspaceSetup>
+          response = { setup: workspace.setSetup(patch), changed: Object.keys(patch), designChanged: false }
+        } else if (name === 'aero.run') {
+          const result = await workspace.run(this.snap.document)
+          const current = workspace.getSnapshot()
+          response = { jobId: current.jobId, resultRevision: current.resultRevision, summary: result.summary, conditions: result.conditions, converged: result.converged, iterations: result.iterations, warnings: result.warnings }
+        } else if (name === 'aero.get_progress') {
+          const current = workspace.getSnapshot()
+          response = { busy: current.busy, stage: current.stage, jobId: current.jobId, resultRevision: current.resultRevision, error: current.error }
+        } else if (name === 'aero.cancel') {
+          workspace.cancel(); response = { cancelled: true }
+        } else if (name === 'aero.get_result') {
+          const current = workspace.getSnapshot()
+          response = current.result ? { available: true, resultRevision: current.resultRevision, stale: current.resultRevision !== this.snap.revision, summary: current.result.summary, conditions: current.result.conditions, converged: current.result.converged, iterations: current.result.iterations, warnings: current.result.warnings } : { available: false }
+        } else throw new Error(`E_NATIVE_UNKNOWN: ${name}`)
+      } else if (name === 'view.get_state') {
+        response = { selection: this.snap.selection, hiddenIds: this.snap.hiddenIds, isolatedIds: this.snap.isolatedIds, camera: this.snap.camera, revision: this.snap.revision }
+      } else if (name === 'view.select') {
+        const ids = Array.isArray(args.componentIds) ? args.componentIds.filter((id): id is string => typeof id === 'string' && Boolean(this.snap.document.components[id])) : []
+        this.select(ids); response = { selection: ids }
+      } else if (name === 'view.fit') {
+        this.fitToSelection(); response = { fitted: true, selection: this.snap.selection }
+      } else if (name === 'checks.run') {
+        if (!this.ports.checks) throw new Error('E_CHECKS_UNAVAILABLE: 当前环境未接入检查器')
+        const report = this.ports.checks.run(this.snap.document)
+        response = { revision: report.revision, issueCount: report.issues.length, issues: report.issues.slice(0, 100) }
+      } else if (name === 'project.save') {
+        if (!this.ports.desktop) throw new Error('E_IO_UNAVAILABLE')
+        response = await this.ports.desktop.saveProject(this.snap.document, this.exportUiSession(), this.snap.fileName ?? undefined)
+      } else if (name === 'project.open') {
+        if (!this.ports.desktop) throw new Error('E_IO_UNAVAILABLE')
+        const result = await this.ports.desktop.openProject()
+        if (result.ok && result.document) this.reloadFromPort()
+        response = result
+      } else if (name === 'project.export') {
+        const desktop = this.ports.desktop
+        if (!desktop) throw new Error('E_IO_UNAVAILABLE')
+        const format = args.format
+        if (format === 'glb') response = await desktop.exportGlb({ document: this.snap.document, includeHidden: true })
+        else if (format === 'stl' && desktop.exportStl) response = await desktop.exportStl({ document: this.snap.document, includeHidden: true })
+        else if (format === 'step' && desktop.exportStep) response = await desktop.exportStep({ document: this.snap.document })
+        else if ((format === 'document-json' || format === 'tree-json' || format === 'components-csv') && desktop.exportDesignData) response = await desktop.exportDesignData({ document: this.snap.document, format })
+        else throw new Error('E_EXPORT_UNAVAILABLE: 当前格式未接入')
+      } else throw new Error(`E_NATIVE_UNKNOWN: ${name}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      response = { ok: false, code: message.match(/^(?:AI|E)_[A-Z_]+/)?.[0] ?? 'E_NATIVE_FAILED', message }
+    }
+    await respond(event.callId, response)
+  }
+
+  async refreshAiCapabilities(): Promise<void> {
+    const ai = this.ports.ai
+    if (!ai?.getCapabilities) return
+    const result = await ai.getCapabilities()
+    this.set({ ai: {
+      ...this.snap.ai,
+      ...(result.ok ? { capabilities: result.capabilities, message: null } : { message: result.message }),
+    } })
+  }
+
+  async resolveAiApproval(approved: boolean): Promise<void> {
+    const pending = this.snap.ai.pendingApproval
+    if (!pending || !this.ports.ai?.resolveApproval) return
+    const resolved = await this.ports.ai.resolveApproval(pending.approvalId, approved)
+    if (resolved) this.set({ ai: { ...this.snap.ai, pendingApproval: null } })
+    else this.set({ ai: { ...this.snap.ai, message: '审批已失效或运行已经结束' } })
+  }
+
+  async cancelAi(): Promise<void> {
+    const runId = this.snap.ai.currentRunId
+    if (runId && this.ports.ai?.cancel) await this.ports.ai.cancel(runId)
+    this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, pendingApproval: null, message: '已请求停止；正在终止当前调用。' } })
+  }
+
+  async setAiWorkspace(): Promise<void> {
+    if (!this.ports.ai?.setWorkspace) return
+    const result = await this.ports.ai.setWorkspace()
+    if (result.ok) this.set({ ai: { ...this.snap.ai, capabilities: result.capabilities, message: null } })
+    else this.set({ ai: { ...this.snap.ai, message: result.message } })
+  }
+
+  async setAiExtension(kind: 'skill' | 'plugin' | 'tool', id: string, enabled: boolean): Promise<void> {
+    if (!this.ports.ai?.setExtension) return
+    const result = await this.ports.ai.setExtension(kind, id, enabled)
+    this.set({ ai: { ...this.snap.ai, ...(result.ok ? { capabilities: result.capabilities, message: null } : { message: result.message }) } })
+  }
+
+  async installAiSkill(): Promise<void> {
+    if (!this.ports.ai?.installSkill) return
+    const result = await this.ports.ai.installSkill()
+    this.set({ ai: { ...this.snap.ai, ...(result.ok ? { capabilities: result.capabilities, message: result.canceled ? null : '技能已安装并通过扫描。' } : { message: result.message }) } })
+  }
+
+  async installAiPlugin(): Promise<void> {
+    if (!this.ports.ai?.installPlugin) return
+    const result = await this.ports.ai.installPlugin()
+    this.set({ ai: { ...this.snap.ai, ...(result.ok ? { capabilities: result.capabilities, message: result.canceled ? null : '插件清单已安装；动作仍需按权限审批。' } : { message: result.message }) } })
+  }
+
+  async importAiAttachments(files?: CopilotAttachmentInput[]): Promise<void> {
+    const ai = this.ports.ai
+    if (!ai?.importAttachments || this.snap.ai.busy) return
+    this.set({ ai: { ...this.snap.ai, busy: true, message: null } })
+    const result = await ai.importAttachments(files, this.snap.document)
+    if (!result.ok) {
+      this.set({ ai: { ...this.snap.ai, busy: false, message: `${result.message}${result.code ? `（${result.code}）` : ''}` } })
+      return
+    }
+    this.set({ ai: { ...this.snap.ai, busy: false, attachments: [...this.snap.ai.attachments, ...result.attachments].slice(-12), message: null } })
+    this.persistAiSession()
+  }
+
+  removeAiAttachment(id: string): void {
+    this.set({ ai: { ...this.snap.ai, attachments: this.snap.ai.attachments.filter(item => item.id !== id) } })
+    this.persistAiSession()
+  }
+
+  previewAiAttachment(id: string): void {
+    const attachment = this.snap.ai.attachments.find(item => item.id === id)
+    const bus = this.ports.bus
+    if (!attachment?.commands?.length || !bus.preview) return
+    if (this.snap.ai.preview) bus.rejectPreview?.(this.snap.ai.preview.previewId)
+    const session = bus.preview(attachment.commands, { source: 'ai', baseRevision: this.snap.revision, label: attachment.actionLabel ?? attachment.title })
+    if ('ok' in session) {
+      this.set({ ai: { ...this.snap.ai, message: session.error?.message ?? '附件命令未通过校验' } })
+      return
+    }
+    this.set({ ai: { ...this.snap.ai, preview: {
+      previewId: session.id, baseRevision: session.baseRevision, summary: attachment.actionLabel ?? attachment.title,
+      affectedIds: [...(session.affectedIds ?? [])], commands: attachment.commands,
+      ...(session.diff ? { diff: session.diff } : {}),
+    }, message: null } })
+  }
+
+  async approveAiPlan(): Promise<void> {
+    const plan = this.snap.ai.currentPlan
+    const update = this.ports.ai?.updatePlan
+    if (!plan || plan.status !== 'pending' || !update) return
+    const updated = await update(plan.id, 'approved')
+    if (!updated) {
+      this.set({ ai: { ...this.snap.ai, message: '计划状态保存失败，尚未开始执行。' } })
+      return
+    }
+    this.set({ ai: { ...this.snap.ai, currentPlan: updated, mode: 'approval', autoApply: false } })
+    this.setAiPrompt(`请执行已批准的计划 ${updated.id}：\n${updated.title}\n${updated.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')}\n请先读取最新上下文；所有工具和设计修改仍按当前审批模式执行。`)
+    await this.requestAi()
+  }
+
+  async rejectAiPlan(): Promise<void> {
+    const plan = this.snap.ai.currentPlan
+    const update = this.ports.ai?.updatePlan
+    if (!plan || plan.status !== 'pending' || !update) return
+    const updated = await update(plan.id, 'rejected')
+    this.set({ ai: { ...this.snap.ai, currentPlan: updated, message: updated ? '计划已拒绝，未开始执行。' : '计划状态保存失败' } })
+  }
+
+  clearAiConversation(): void {
+    const preview = this.snap.ai.preview
+    if (preview) this.ports.bus.rejectPreview?.(preview.previewId)
+    this.set({ ai: {
+      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], preview: null, currentPlan: null, pendingApproval: null,
+      busy: false, currentRunId: null, streamingText: null, message: null, sessionId: `session_${(this.ports.now ?? Date.now)()}`,
+    } })
+  }
+
+  private runCopilotOperation(prompt: string): string | null {
+    const text = prompt.trim().replace(/[。！？!?]+$/, '')
+    if (text === '撤销' || text === '重做') {
+      const available = text === '撤销' ? this.snap.canUndo : this.snap.canRedo
+      if (!available) return text === '撤销' ? '没有可撤销的操作。' : '没有可重做的操作。'
+      if (text === '撤销') this.undo()
+      else this.redo()
+      return `已${text}。`
+    }
+    if (/^(退出隔离|取消隔离|显示全部)$/.test(text)) {
+      this.setIsolated([])
+      return '已显示全部部件。'
+    }
+    if (/^(适应视图|显示整机|查看整机)$/.test(text)) {
+      this.fitToSelection()
+      return '已调整视图。'
+    }
+    const match = text.match(/^(?:请|帮我|请帮我)?\s*(选中|选择|隔离|聚焦|查看|适应)\s*(.+)$/)
+    if (!match) return null
+    const action = match[1]!
+    const query = match[2]!.replace(/^(?:一下|下)/, '').replace(/(?:一下|部件|视图)$/, '').trim()
+    if (!query || /[，,；;]|并把|然后|同时/.test(query)) return null
+    const components = Object.values(this.snap.document.components)
+    const exact = components.filter(component => component.id === query || component.name === query)
+    const candidates = exact.length > 0 ? exact : components.filter(component => component.name.includes(query))
+    if (candidates.length === 0) return `没有找到“${query}”。`
+    if (candidates.length > 1) return `找到 ${candidates.length} 个相关部件，请说出完整名称。`
+    const component = candidates[0]!
+    this.select([component.id])
+    if (action === '隔离') this.setIsolated([component.id])
+    if (action === '聚焦' || action === '查看' || action === '适应') this.fitToSelection()
+    if (action === '隔离') return `已隔离${component.name}。`
+    if (action === '聚焦' || action === '查看' || action === '适应') return `已聚焦${component.name}。`
+    return `已选中${component.name}。`
+  }
+
   async requestAi(): Promise<void> {
+    if (this.snap.ai.busy) return
+    const prompt = this.snap.ai.prompt.trim() || (this.snap.ai.attachments.length ? '请分析这些附件，并说明可以执行的导入或配置动作。' : '')
+    const localResponse = prompt && this.snap.ai.mode !== 'plan' ? this.runCopilotOperation(prompt) : null
+    if (localResponse !== null) {
+      this.appendAiMessage('user', prompt)
+      this.set({ ai: { ...this.snap.ai, prompt: '', message: null } })
+      this.appendAiMessage('assistant', localResponse)
+      return
+    }
     const ai = this.ports.ai
     if (!ai) {
       this.set({ ai: { ...this.snap.ai, message: '未配置 AI 服务' }, panels: { ...this.snap.panels, aiOpen: true } })
+      if (prompt) {
+        this.appendAiMessage('user', prompt)
+        this.appendAiMessage('assistant', '未配置 AI 服务，请先打开模型设置。')
+      }
       return
     }
-    this.set({ ai: { ...this.snap.ai, busy: true, message: null } })
+    if (!prompt) {
+      this.set({ ai: { ...this.snap.ai, message: '请输入问题、任务，或先添加附件' } })
+      return
+    }
+    const history = this.snap.ai.includeHistory
+      ? this.snap.ai.messages.slice(-12).map(message => ({ role: message.role, content: message.text }))
+      : []
+    const useWebSearch = this.snap.ai.webSearchEnabled || /(联网搜索|网页搜索|搜索|检索|查一查|查一下|查资料)/.test(prompt)
+    const attachmentContext = this.snap.ai.attachments.map(item => item.context).filter(Boolean).join('\n\n').slice(0, 100_000)
+    const enabledTools = this.snap.ai.capabilities
+      ? [...this.snap.ai.capabilities.tools.filter(tool => tool.enabled).map(tool => tool.name),
+        'design.get_state', 'design.get_selection', 'design.list_parts', 'design.query_spatial',
+        'design.get_available_rules', 'design.validate', 'design.preview_commands']
+      : undefined
+    const previousPreview = this.snap.ai.preview
+    if (previousPreview) this.ports.bus.rejectPreview?.(previousPreview.previewId)
+    this.appendAiMessage('user', prompt)
+    this.set({ ai: { ...this.snap.ai, busy: true, prompt: '', preview: null, currentPlan: null, streamingText: null, message: null, pendingApproval: null, activities: [] } })
     try {
       const result = await ai.requestDesign({
-        prompt: this.snap.ai.prompt,
-        selection: this.snap.selection,
-        revision: this.snap.revision,
+        prompt, selection: this.snap.selection, revision: this.snap.revision,
+        webSearch: useWebSearch, searchQuery: prompt, includeDesign: this.snap.ai.includeDesign,
+        mode: this.snap.ai.mode, reasoningEffort: this.snap.ai.reasoningEffort, sessionId: this.snap.ai.sessionId,
+        ...(enabledTools ? { enabledTools } : {}), ...(history.length ? { history } : {}),
+        ...(attachmentContext ? { attachmentContext } : {}),
       })
       if (!result.ok) {
-        this.set({ ai: { ...this.snap.ai, busy: false, message: result.message } })
+        const diagnostic = `${result.message}${result.code ? `\n错误码：${result.code}` : ''}${result.hint ? `\n诊断键：${result.hint}` : ''}`
+        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, pendingApproval: null, message: diagnostic } })
+        this.appendAiMessage('assistant', diagnostic)
         return
       }
-      this.set({ ai: { ...this.snap.ai, busy: false, preview: result.preview, message: null } })
-    } catch {
-      this.set({ ai: { ...this.snap.ai, busy: false, message: '请求失败' } })
+      if (result.answer) {
+        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, currentPlan: result.plan ?? null, message: null } })
+        this.appendAiMessage('assistant', result.answer)
+        return
+      }
+      if (result.preview) {
+        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, preview: result.preview, message: null } })
+        if (this.snap.ai.autoApply && this.snap.ai.mode !== 'plan') {
+          this.appendAiMessage('assistant', result.preview.summary || '修改方案已生成')
+          this.applyAiPreview(true)
+        }
+        return
+      }
+      this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, message: 'AI 未返回有效内容' } })
+      this.appendAiMessage('assistant', 'AI 未返回有效内容。')
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+      this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, pendingApproval: null, message: detail } })
+      this.appendAiMessage('assistant', `运行中断：${detail}`)
     }
   }
 
   /** 接受 AI 预览：1 个事务、1 个历史项；版本过期必须拒绝（A-16）。 */
-  applyAiPreview(): void {
+  applyAiPreview(automatic = false): void {
     const bus = this.ports.bus
     const preview = this.snap.ai.preview
     if (!preview) return
+    if (this.snap.ai.mode === 'plan') {
+      this.set({ ai: { ...this.snap.ai, message: '计划模式不会提交修改；请先切换到审批或自动模式。' } })
+      return
+    }
     if (!bus.applyPreview) {
       this.set({ ai: { ...this.snap.ai, message: '当前命令层不支持预览' } })
+      this.appendAiMessage('assistant', '当前命令层不支持预览。')
       return
     }
     const result = bus.applyPreview(preview.previewId, preview.baseRevision)
     this.set({ ai: { ...this.snap.ai, preview: null } })
-    this.applyResult(result, '应用 AI 预览')
+    this.applyResult(result, automatic ? 'Copilot 自动执行' : '应用 AI 预览')
+    this.appendAiMessage('assistant', result.ok ? automatic ? '修改已自动应用，可撤销。' : '修改已应用。' : result.error?.message ?? '修改未能应用。')
   }
 
   rejectAiPreview(): void {
     const bus = this.ports.bus
     const preview = this.snap.ai.preview
     if (preview && bus.rejectPreview) bus.rejectPreview(preview.previewId)
-    this.set({ ai: { ...this.snap.ai, preview: null, message: '已拒绝预览' } })
+    this.set({ ai: { ...this.snap.ai, preview: null, message: null } })
+    this.appendAiMessage('assistant', '已取消这次修改。')
   }
 
   // ───────────────────────────── ui.json 会话（可丢） ─────────────────────────────

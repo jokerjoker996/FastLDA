@@ -68,6 +68,7 @@ export function createSystemFetch(fetchImpl: typeof fetch = fetch): FetchLike {
       status: response.status,
       headers: response.headers,
       text: () => response.text(),
+      body: response.body as FetchResponseLike['body'],
     }
   }
 }

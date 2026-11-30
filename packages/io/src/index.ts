@@ -124,6 +124,14 @@ export {
   type DocumentValidateOptions,
   type DocumentValidationResult
 } from './design/validate-document'
+export {
+  COMPONENT_CSV_COLUMNS,
+  componentsCsv,
+  designTree,
+  serializeDesignData,
+  type DesignDataFormat,
+  type DesignDataOutput
+} from './design/data-export'
 
 // ── 交换格式 ──
 export {

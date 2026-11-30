@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/io",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "FastLDA 交换与校验：设计文档 JSON 保存恢复、项目包、GLB/STL/OBJ 交换、单位与安装关系校验（纯逻辑，零 I/O）",

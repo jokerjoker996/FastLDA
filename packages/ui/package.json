@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/ui",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "FastLDA 界面组件与面板：五区布局、部件树、三维视口、参数面板、快捷键、帮助、撤销重做入口",
@@ -15,7 +15,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fastlda/geometry": "workspace:*"
+    "@fastlda/geometry": "workspace:*",
+    "@fastlda/aero": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.1.0",

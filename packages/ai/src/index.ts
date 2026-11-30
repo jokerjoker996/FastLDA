@@ -24,6 +24,8 @@
 
 /* ── 类型与错误 ── */
 export type * from './types';
+export type * from './harness/types';
+export { normalizeHarnessMode, normalizeHistory } from './harness/types';
 export { AiError, isAiError, asAiError, toAiErrorPayload, classifyHttpStatus, classifyNetworkFailure } from './errors';
 export type { AiErrorCode, AiErrorDetail, AiErrorRefs, AiErrorPayload, MissingCapability } from './errors';
 export { AI_ERROR_CODES, capabilityLabel, detectMissingCapability, isRetryable, transportErrorHint } from './errors';
@@ -114,6 +116,8 @@ export { createFakeSecretBackend, createMemorySecretFiles, createUnavailableSecr
 
 /* ── 模型客户端 ── */
 export { createModelClient, parseCompletion } from './client/model-client';
+export { readCompletionStream } from './client/stream-parser';
+export type { StreamedCompletion } from './client/stream-parser';
 export type { ModelClient, ModelClientOptions, ProbeOutcome } from './client/model-client';
 
 /* ── 上下文 ── */
@@ -126,6 +130,8 @@ export {
   utf8ByteLength,
 } from './context/context-builder';
 export type { BuildContextInput, ContextLimits } from './context/context-builder';
+export { compactHistory } from './context/compaction';
+export type { CompactedHistory } from './context/compaction';
 
 /* ── 计划 ── */
 export {

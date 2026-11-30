@@ -114,3 +114,9 @@ export type { HelpSection } from './help/helpContent'
 
 // 设计令牌
 export { COLORS, FONT, PART_COLORS, SIZE, SPACE } from './styles/tokens'
+
+// Copilot 附件复用的既有语义解析器
+export { parsePlanarFile } from './wing/planImport'
+export type { PlanarContour } from './wing/planImport'
+export { planformOutlinePayload, sectionsFromPlanformOutline } from './wing/planform'
+export type { PlanPoint } from './wing/planform'

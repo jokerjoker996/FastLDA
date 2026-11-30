@@ -480,7 +480,8 @@ function generatedShape(comp: ComponentLike, tf: Transform, lod: 'preview' | 'fi
       indices = surface.indices
       box = [...surface.bbox.min, ...surface.bbox.max]
     } else {
-      const generated = generatePart({ templateId: templateId as string, params: comp.params ?? {}, lod })
+      const airfoils = Object.fromEntries(Object.values(document.airfoils ?? {}).map(asset => [asset.id, airfoilGeometryFromAsset(asset as never)]))
+      const generated = generatePart({ templateId: templateId as string, params: comp.params ?? {}, lod, airfoils })
       positions = generated.mesh.positions
       indices = generated.mesh.indices
       box = generated.bboxAabbMm

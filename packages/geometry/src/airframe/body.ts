@@ -23,6 +23,7 @@ import { profileLoop, resampleLoop, type ProfileFamily } from '../shared/profile
 import { MeshBuilder, loftRings, orientOutward } from '../shared/mesh.js'
 import { revolveSegmentsForLod, segmentsForLod } from '../shared/lod.js'
 import { anchor } from '../shared/anchors.js'
+import { normalizeCustomLoop } from './custom-sections.js'
 
 export const BODY_TEMPLATE_ID = 'fastlda.body'
 export const BODY_GENERATOR_VERSION = '1.0.0'
@@ -53,7 +54,7 @@ export const bodySchema: ParamSchema = {
     type: 'enum',
     mode: 'enum',
     default: 'ellipsoid',
-    values: ['ellipsoid', 'sections'],
+    values: ['ellipsoid', 'sections', 'custom'],
     label: '机身外形'
   },
   width: {
@@ -101,7 +102,7 @@ export const bodySchema: ParamSchema = {
   }
 }
 
-const VALID_FAMILIES: readonly BodySectionFamily[] = ['circle', 'ellipse', 'roundedRect', 'rect', 'airfoil']
+const VALID_FAMILIES: readonly BodySectionFamily[] = ['circle', 'ellipse', 'roundedRect', 'rect', 'airfoil', 'custom']
 
 export interface ParsedSections {
   sections: PartSection[]
@@ -121,16 +122,27 @@ export function parseSections(raw: readonly unknown[]): ParsedSections {
     }
     const record = item as Record<string, unknown>
     const station = typeof record['station'] === 'number' ? record['station'] : NaN
-    const width = typeof record['width'] === 'number' ? record['width'] : NaN
-    const height = typeof record['height'] === 'number' ? record['height'] : NaN
+    let width = typeof record['width'] === 'number' ? record['width'] : NaN
+    let height = typeof record['height'] === 'number' ? record['height'] : NaN
     const familyRaw = typeof record['family'] === 'string' ? record['family'] : 'ellipse'
     const family = (VALID_FAMILIES as readonly string[]).includes(familyRaw)
       ? (familyRaw as BodySectionFamily)
       : 'ellipse'
     if (family !== familyRaw) {
-      issues.push(
-        issue('PARAM_TYPE_MISMATCH', 'warning', `${locator}/family`, `未知截面族 \`${familyRaw}\`，按 ellipse 处理`)
-      )
+      issues.push(issue('PARAM_TYPE_MISMATCH', 'warning', `${locator}/family`, `未知截面族 \`${familyRaw}\`，按 ellipse 处理`))
+    }
+    let customLoop: PartSection['customLoop']
+    if (family === 'custom') {
+      try {
+        const normalized = normalizeCustomLoop(Array.isArray(record['customLoop']) ? record['customLoop'] as never : [])
+        customLoop = normalized.loop
+        width = normalized.width
+        height = normalized.height
+        if (normalized.centered) issues.push(issue('SECTION_RECENTERED', 'info', `${locator}/customLoop`, '自定义截面已按包围盒中心对齐到机身轴'))
+      } catch (error) {
+        issues.push(issue('CUSTOM_LOOP_INVALID', 'error', `${locator}/customLoop`, error instanceof Error ? error.message : String(error)))
+        return
+      }
     }
     if (!Number.isFinite(station) || !Number.isFinite(width) || !Number.isFinite(height)) {
       issues.push(issue('PARAM_TYPE_MISMATCH', 'error', locator, 'station/width/height 必须是有限数值，该项已跳过'))
@@ -141,12 +153,7 @@ export function parseSections(raw: readonly unknown[]): ParsedSections {
       return
     }
     const cornerRadius = typeof record['cornerRadius'] === 'number' ? record['cornerRadius'] : undefined
-    const section: PartSection = {
-      station: clamp(station, 0, 1),
-      width,
-      height,
-      family
-    }
+    const section: PartSection = { station: clamp(station, 0, 1), width, height, family, ...(customLoop ? { customLoop } : {}) }
     if (cornerRadius !== undefined) section.cornerRadius = cornerRadius
     sections.push(section)
   })
@@ -192,6 +199,11 @@ export function parseSections(raw: readonly unknown[]): ParsedSections {
 }
 
 function ringForSections(section: PartSection, xMm: number, segments: number): Vec3[] {
+  if (section.family === 'custom') {
+    const loop = resampleLoop(section.customLoop ?? [], segments)
+    if (loop.length !== segments) throw new Error('E_CUSTOM_LOOP_RESAMPLE: 自定义截面重采样失败')
+    return loop.map(point => [xMm, point[0], point[1]] as Vec3)
+  }
   const family = section.family as ProfileFamily
   const raw = profileLoop(family, {
     segments,
@@ -226,6 +238,7 @@ function coneRings(section: PartSection, xMm: number, segments: number, directio
       family: section.family
     }
     if (section.cornerRadius !== undefined) scaled.cornerRadius = section.cornerRadius * fraction
+    if (section.customLoop) scaled.customLoop = section.customLoop.map(point => [point[0] * fraction, point[1] * fraction] as [number, number])
     const x = xMm + direction * depth * (1 - fraction)
     rings.push(ringForSections(scaled, x, segments))
   }
@@ -272,7 +285,8 @@ export function buildEllipsoidBody(lengthMm: number, widthMm: number, heightMm: 
 
 export function buildBody(ctx: PartBuildContext): PartBuildResult {
   const lengthMm = Math.max(readNumber(ctx.params, 'length', 700), EPS_LENGTH_MM)
-  if (readString(ctx.params, 'shape', 'ellipsoid') !== 'sections') {
+  const shape = readString(ctx.params, 'shape', 'ellipsoid')
+  if (shape !== 'sections' && shape !== 'custom') {
     const widthMm = Math.max(readNumber(ctx.params, 'width', 120), EPS_LENGTH_MM)
     const heightMm = Math.max(readNumber(ctx.params, 'height', 120), EPS_LENGTH_MM)
     return {
@@ -324,7 +338,7 @@ export function buildBody(ctx: PartBuildContext): PartBuildResult {
     issues,
     notes: [
       '机身原点按"机头基准点"暂定（02 表 6-2 建议值），01 定稿后可能调整',
-      '首版不检查截面自交，也不支持自由曲面/多截面草图'
+      '自定义截面使用分段线性放样；customLoop 会检查自交并统一为 CCW，不代表自由曲面 CAD 特征'
     ]
   }
 }

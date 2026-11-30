@@ -19,7 +19,8 @@ import type { AnchorSet } from '../shared/anchors.js'
 import { anchor } from '../shared/anchors.js'
 import type { BodyMesh, MeshData } from '../shared/mesh.js'
 import { cylinderMesh, latheClosed, loftRings, mirrorMeshX, orientOutward } from '../shared/mesh.js'
-import { airfoilLoop } from '../shared/profiles.js'
+import { airfoilLoop, dedupeLoop, loopIsCcw, resampleLoop } from '../shared/profiles.js'
+import type { AirfoilGeometry } from '../airfoil/types.js'
 import { revolveSegmentsForLod, segmentsForLod, type Lod } from '../shared/lod.js'
 import { v3 } from '../shared/math.js'
 
@@ -108,9 +109,19 @@ export function bladeStations(input: BladeDistributionInput): BladeStation[] {
   return stations
 }
 
+export function customAirfoilLoop(geometry: AirfoilGeometry, points: number): Vec2[] {
+  const source = [...geometry.upper, ...[...geometry.lower].reverse()].map(point => [2 * point[0] - 1, point[1]] as Vec2)
+  let loop = dedupeLoop(source)
+  if (loop.length < 3) throw new Error('E_AIRFOIL_SHAPE: 自定义翼型有效点不足')
+  if (!loopIsCcw(loop)) loop = loop.reverse()
+  return resampleLoop(loop, Math.max(8, Math.round(points)))
+}
+
 export interface BuildBladeInput extends BladeDistributionInput {
   lod: Lod
   spinDir: SpinDir
+  /** 可选的真实翼型几何；省略时使用既有对称厚度族。 */
+  airfoil?: AirfoilGeometry
   /** 叶根封盖（开）：关闭会得到片体，仅用于调试。 */
   capRoot?: boolean
 }
@@ -125,7 +136,9 @@ export function buildBladeMesh(input: BuildBladeInput): MeshData {
   const rings: Vec3[][] = []
 
   for (const station of stations) {
-    const sectionLoop: Vec2[] = airfoilLoop(station.thicknessRatio, pointsPerSurface)
+    const sectionLoop: Vec2[] = input.airfoil
+      ? customAirfoilLoop(input.airfoil, pointsPerSurface * 2)
+      : airfoilLoop(station.thicknessRatio, pointsPerSurface)
     const angle = (station.pitchAngleDeg * Math.PI) / 180
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
@@ -151,6 +164,7 @@ export interface BuildPropellerInput extends BladeDistributionInput {
   hubHeightMm: number
   lod: Lod
   spinDir: SpinDir
+  airfoil?: AirfoilGeometry
 }
 
 export interface PropellerAssembly {

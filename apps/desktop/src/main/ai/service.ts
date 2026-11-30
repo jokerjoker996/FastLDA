@@ -38,6 +38,9 @@ import type {
   ScadRunnerPort,
   SecretBackendPort,
   ViewCapturePort,
+  HarnessEventSink,
+  HarnessToolContext,
+  ToolRegistry,
 } from '@fastlda/ai'
 import { createAiPaths, dayStampOf } from './paths'
 import type { AiPaths } from './paths'
@@ -46,6 +49,8 @@ import { createNodePorts } from './node-ports'
 import { createAiIpcHandlers } from './ipc-handlers'
 import type { AiIpcHandlerDeps, IpcHandler } from './ipc-handlers'
 import { appendFile } from 'node:fs/promises'
+import { createWebSearch } from './web-search'
+import type { PlanStore } from './harness/plans'
 
 export interface MainAiModuleOptions {
   /** `app.getPath('userData')` 的父级应用数据目录（**不读全局**，由调用方传入） */
@@ -69,6 +74,12 @@ export interface MainAiModuleOptions {
   disableFileLog?: boolean
   /** 由渲染进程的命令总线创建预览；主进程只生成并校验命令。 */
   deferPreview?: boolean
+  /** 可选宿主工具：文件、shell、技能、插件等。 */
+  hostTools?: ToolRegistry
+  onEvent?: HarnessEventSink
+  /** 当前技能/插件的渐进式发现摘要。 */
+  harnessInstructions?: (context: HarnessToolContext) => string | Promise<string>
+  plans?: PlanStore
 }
 
 export interface MainAiModule {
@@ -130,7 +141,7 @@ export async function createMainAiModule(options: MainAiModuleOptions): Promise<
   const catalog = createDefaultCommandCatalog()
   const policy = createAiPolicy(options.policy ?? {})
 
-  const tools = createToolRegistry({
+  const designTools = createToolRegistry({
     lookup: options.lookup,
     gateway: options.gateway,
     catalog,
@@ -138,6 +149,7 @@ export async function createMainAiModule(options: MainAiModuleOptions): Promise<
     ...(options.ranges === undefined ? {} : { ranges: options.ranges }),
     ...(options.view === undefined ? {} : { view: options.view }),
   })
+  const tools = options.hostTools ? combineRegistries(designTools, options.hostTools) : designTools
 
   const service = createAiService({
     providers: providerStore,
@@ -151,9 +163,13 @@ export async function createMainAiModule(options: MainAiModuleOptions): Promise<
     clock: ports.clock,
     ids: ports.ids,
     logger,
+    webSearch: createWebSearch(options.fetchImpl ?? fetch),
     ...(options.ranges === undefined ? {} : { ranges: options.ranges }),
     ...(options.recentOperations === undefined ? {} : { recentOperations: options.recentOperations }),
     ...(options.deferPreview === undefined ? {} : { deferPreview: options.deferPreview }),
+    ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }),
+    ...(options.harnessInstructions === undefined ? {} : { harnessInstructions: options.harnessInstructions }),
+    ...(options.plans === undefined ? {} : { plans: options.plans }),
   })
 
   const scad =
@@ -214,4 +230,16 @@ function dayStampFromMs(timestampMs: number): string {
   const month = (date.getMonth() + 1).toString().padStart(2, '0')
   const day = date.getDate().toString().padStart(2, '0')
   return `${year}${month}${day}`
+}
+
+
+function combineRegistries(design: ToolRegistry, host: ToolRegistry): ToolRegistry {
+  return {
+    definitions: () => [...design.definitions(), ...host.definitions()],
+    schemas: context => [...design.schemas(context), ...host.schemas(context)],
+    execute: (caller, name, args, context) => design.permissionOf(name)
+      ? design.execute(caller, name, args, context)
+      : host.execute(caller, name, args, context),
+    permissionOf: name => design.permissionOf(name) ?? host.permissionOf(name),
+  }
 }

@@ -3,13 +3,6 @@
  *
  * 注册约定见 `public/module-registry.ts`：导出 `mainModule = { id, register }`，
  * 由 `bootstrap.ts` 动态加载后调用 `register(ctx)`；**不得**自己 `ipcMain.handle`。
- *
- * 归属通道（`CHANNEL_OWNERS` 里标记为"交换校验"的 10 条）：
- *   design.saveProject / openProject / autosave / listRecovery / loadRecovery / discardRecovery
- *   io.exportBinary / importBinary / verifyFiles / validateDesign
- *
- * 失败语义：业务失败返回 `{ ok:false, error:{ code, ...} }`（界面按码分支），
- * 只有程序错误才抛异常（由路由兜成 `E_HANDLER_FAILED`）。
  */
 
 import { IPC_CHANNELS } from '../public/channels'
@@ -17,6 +10,8 @@ import type { MainModule, MainModuleContext } from '../public/module-registry'
 import { handleOpenProject, handleSaveProject } from './project-handlers'
 import { handleAutosave, handleDiscardRecovery, handleListRecovery, handleLoadRecovery } from './recovery-handlers'
 import { handleExportBinary, handleImportBinary, handleVerifyFiles } from './exchange-handlers'
+import { handleExportDesignData } from './design-data-handlers'
+import { handleExportStep } from './step-export'
 import { handleValidateDesign } from './validate-handler'
 
 export const IO_MODULE_ID = 'io'
@@ -36,6 +31,8 @@ export function registerIoModule(ctx: MainModuleContext): void {
   ctx.router.register(IPC_CHANNELS.DESIGN_DISCARD_RECOVERY, (payload) => handleDiscardRecovery(payload, recoveryDeps))
 
   ctx.router.register(IPC_CHANNELS.IO_EXPORT_BINARY, (payload) => handleExportBinary(payload, exchangeDeps))
+  ctx.router.register(IPC_CHANNELS.IO_EXPORT_STEP, (payload) => handleExportStep(payload, exchangeDeps))
+  ctx.router.register(IPC_CHANNELS.IO_EXPORT_DESIGN_DATA, (payload) => handleExportDesignData(payload, exchangeDeps))
   ctx.router.register(IPC_CHANNELS.IO_IMPORT_BINARY, (payload) => handleImportBinary(payload, exchangeDeps))
   ctx.router.register(IPC_CHANNELS.IO_VERIFY_FILES, (payload) => handleVerifyFiles(payload, exchangeDeps))
 
@@ -50,6 +47,8 @@ export function registerIoModule(ctx: MainModuleContext): void {
       IPC_CHANNELS.DESIGN_LOAD_RECOVERY,
       IPC_CHANNELS.DESIGN_DISCARD_RECOVERY,
       IPC_CHANNELS.IO_EXPORT_BINARY,
+      IPC_CHANNELS.IO_EXPORT_STEP,
+      IPC_CHANNELS.IO_EXPORT_DESIGN_DATA,
       IPC_CHANNELS.IO_IMPORT_BINARY,
       IPC_CHANNELS.IO_VERIFY_FILES,
       IPC_CHANNELS.IO_VALIDATE_DESIGN
@@ -67,4 +66,5 @@ export default mainModule
 export { handleOpenProject, handleSaveProject }
 export { handleAutosave, handleDiscardRecovery, handleListRecovery, handleLoadRecovery }
 export { handleExportBinary, handleImportBinary, handleVerifyFiles }
+export { handleExportDesignData }
 export { handleValidateDesign }

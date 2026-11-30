@@ -321,6 +321,21 @@ describe('计划校验（六步）', () => {
     expect(result.issues.map((issue) => issue.code)).toContain('AI_E_VALIDATION_FAILED')
   })
 
+  it('AAA: 自定义截面对象数组可进入预览，但嵌套非法数值仍被拒绝', () => {
+    // Arrange
+    const sections = [0, 0.5, 1].map(station => ({ station, width: 120, height: 80, family: 'custom', customLoop: [[-60, -40], [60, -40], [60, 40], [-60, 40]] }))
+    const command = { type: 'component.set_params', payload: { items: [{ componentId: 'rot_000001', param: 'sections', value: sections }] } }
+    // Act
+    const valid = validatePlan(planWith([command]), ctx())
+    const invalidCommand = { ...command, payload: { items: [{ componentId: 'rot_000001', param: 'sections', value: [{ customLoop: [[0, Number.NaN]] }] }] } }
+    const invalid = validatePlan(planWith([invalidCommand]), ctx())
+    // Assert
+    expect(valid.ok).toBe(true)
+    expect(valid.commands).toHaveLength(1)
+    expect(invalid.ok).toBe(false)
+    expect(invalid.issues.map(issue => issue.code)).toContain('E_INVALID_PARAM')
+  })
+
   it('requireValidPlan 在失败时抛错（含第一条错误码）', () => {
     expect(() =>
       requireValidPlan(

@@ -18,4 +18,15 @@ describe('旋翼二至六叶命令边界', () => {
       expect(harness.document().components[id]?.params['bladeCount']).toBe(6)
     }
   })
+
+  it('参数化旋转部件明确声明默认局部 +Z 转轴，满足保存结构校验', () => {
+    const harness = createHarness()
+    for (const type of ['rot', 'prop', 'duct'] as const) {
+      const created = harness.commit([{ type: 'component.create', payload: { type, parentId: null, clientId: type } }])
+      expect(created.ok).toBe(true)
+      const id = created.created?.[type] as string
+      expect(harness.document().components[id]?.params['spinAxis']).toEqual([0, 0, 1])
+      expect(harness.document().components[id]?.paramSources['spinAxis']).toEqual({ kind: 'default' })
+    }
+  })
 })

@@ -19,6 +19,7 @@ import { rotorAnchors } from '../parts/mounts.js'
 import type { BladeShape, RotorDisplay, SpinDir } from '../propeller/index.js'
 import { buildDiscMesh, buildPropellerAssembly } from '../propeller/index.js'
 import { EPS_LENGTH_MM } from '../shared/math.js'
+import { GeometryError } from '../shared/issues.js'
 
 export const ROTOR_PROP_TEMPLATE_ID = 'fastlda.rot.prop'
 export const ROTOR_DISK_TEMPLATE_ID = 'fastlda.rot.disk'
@@ -106,6 +107,13 @@ export const rotorPropSchema: ParamSchema = {
     values: ['flat', 'tapered', 'apc_like'],
     label: '桨叶外形族（扩展键）',
     note: '三档固定分布族；apc_like 更像真桨，但不宣称气动正确'
+  },
+  airfoilId: {
+    type: 'string',
+    mode: 'regenerate',
+    default: '',
+    label: '桨叶翼型',
+    note: '引用设计文档 airfoils 中的资产；几何与气动共享同一引用，缺失时报错'
   },
   discThickness: {
     type: 'length',
@@ -206,6 +214,11 @@ export function buildRotorProp(ctx: PartBuildContext): PartBuildResult {
     }
   }
 
+  const airfoilId = readString(ctx.params, 'airfoilId', '').trim()
+  const airfoil = airfoilId ? ctx.airfoils?.[airfoilId] : undefined
+  if (airfoilId && !airfoil) {
+    throw new GeometryError('AIRFOIL_MISSING', `旋翼翼型 \`${airfoilId}\` 不在设计文档的 airfoils 中；请先导入或选择有效翼型，不能静默回退到对称翼型`, [], 'params/airfoilId')
+  }
   const assembly = buildPropellerAssembly({
     diameterMm,
     hubDiameterMm,
@@ -214,7 +227,8 @@ export function buildRotorProp(ctx: PartBuildContext): PartBuildResult {
     pitchMm,
     bladeShape,
     spinDir,
-    lod: ctx.lod
+    lod: ctx.lod,
+    ...(airfoil ? { airfoil } : {})
   })
 
   return {

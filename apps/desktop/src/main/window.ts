@@ -58,7 +58,10 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     minHeight: 680,
     show: false,
     backgroundColor: '#ffffff',
-    title: 'FastLDA 概念几何设计',
+    icon: isDev
+      ? join(APP_OUT_DIR, '..', '..', '..', 'FastLDA品牌', 'FastLDA_icon_256.png')
+      : join(process.resourcesPath, 'assets', 'icon.png'),
+    title: 'FastLDA Copilot 1.0.0 · 概念几何设计',
     webPreferences: {
       preload: PRELOAD_PATH,
       // ── 安全基线，不可放宽 ──

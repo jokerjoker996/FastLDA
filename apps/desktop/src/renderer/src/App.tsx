@@ -18,6 +18,8 @@ import { createCoreBackend, type CoreBackend } from './bridge/core'
 import { createChecksPort } from './bridge/checks'
 import { createAiPort, createDesktopPort, primeDesktopBridge } from './bridge/desktop'
 import { createBooleanGeometryPort } from './bridge/boolean'
+import { createAeroPort } from './bridge/aero'
+import { createAeroWorkspace } from './bridge/aero-workspace'
 
 function withDocumentSwap(base: DesktopPort, backend: CoreBackend): DesktopPort {
   return {
@@ -35,6 +37,8 @@ function withDocumentSwap(base: DesktopPort, backend: CoreBackend): DesktopPort 
 export function App(): ReactNode {
   const ports = useMemo<EditorPorts>(() => {
     const backend = createCoreBackend()
+    const aero = createAeroPort()
+    const aeroWorkspace = createAeroWorkspace(aero)
     return {
       bus: backend.commandBus,
       document: backend.document,
@@ -43,6 +47,8 @@ export function App(): ReactNode {
       ai: createAiPort(backend),
       desktop: withDocumentSwap(createDesktopPort(), backend),
       booleanGeometry: createBooleanGeometryPort(),
+      aero,
+      aeroWorkspace,
       paramCatalog: {
         specsFor(component) {
           return component.type === 'rot' || component.type === 'prop'

@@ -13,6 +13,8 @@
  * `Frame` / `MountIntent` / `ComponentLike` 的字段名与 01-核心契约 §5.3 完全一致。
  */
 
+import type { AirfoilGeometry } from '../airfoil/types.js'
+
 /** 三维向量（mm，局部坐标系）。 */
 export type Vec3 = [number, number, number];
 
@@ -108,7 +110,7 @@ export interface GeometryIssue {
 }
 
 /** 机身截面族（02 §5.6 / §6.2：圆、椭圆、圆角矩形、矩形、翼型类）。 */
-export type BodySectionFamily = 'circle' | 'ellipse' | 'roundedRect' | 'rect' | 'airfoil';
+export type BodySectionFamily = 'circle' | 'ellipse' | 'roundedRect' | 'rect' | 'airfoil' | 'custom';
 
 /**
  * 机身截面。
@@ -121,6 +123,8 @@ export interface PartSection {
   height: number;
   family: BodySectionFamily;
   cornerRadius?: number;
+  /** family='custom' 时：截面局部 Y/Z 点列（mm），按面积统一为 CCW。 */
+  customLoop?: Vec2[];
 }
 
 /** 参数值闭集（纯 JSON，可往返序列化）。 */
@@ -129,7 +133,7 @@ export type ParamValue = number | string | boolean | Vec3 | PartSection[] | stri
 /** 参数表。 */
 export type ParamRecord = Record<string, ParamValue>;
 
-export type ParamKind = 'length' | 'ratio' | 'angle' | 'int' | 'enum' | 'vec3' | 'sections' | 'bool';
+export type ParamKind = 'length' | 'ratio' | 'angle' | 'int' | 'enum' | 'string' | 'vec3' | 'sections' | 'bool';
 
 /** 变形方式（02 §5.1 `mode` 闭集，只有三种）。 */
 export type DeformMode = 'regenerate' | 'uniform_scale' | 'enum';
@@ -153,6 +157,8 @@ export interface ParamSpec {
 /** 生成选项：拖动中用 preview=true 的低分段，提交用默认高分段。 */
 export interface GenerateOptions {
   preview?: boolean;
+  /** 只读翼型库投影；部件 params 中仍只保存 airfoilId。 */
+  airfoils?: Readonly<Record<string, AirfoilGeometry>>;
 }
 
 /**

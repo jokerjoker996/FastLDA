@@ -27,6 +27,7 @@ import { AiPanel } from './AiPanel'
 import { Viewport } from './Viewport'
 import { ChecksPanel, StatusBar } from './StatusBar'
 import { HelpDrawer } from './HelpDrawer'
+import { AeroLab } from './AeroLab'
 
 export interface AppShellProps {
   onFitView: () => void
@@ -105,11 +106,11 @@ export function AppShell({ onFitView, onNewFromTemplate }: AppShellProps): React
           }}
         >
           {snap.panels.aiOpen ? (
-            <div style={{ display: 'flex', flexDirection: 'column', flex: '0 0 260px', minHeight: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 60%', minHeight: 0, overflow: 'hidden' }}>
               <AiPanel />
             </div>
           ) : null}
-          <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', flex: snap.panels.aiOpen ? '1 1 40%' : '1 1 auto', minHeight: 0, overflow: 'hidden' }}>
             <ParamPanel />
           </div>
         </div>
@@ -118,6 +119,11 @@ export function AppShell({ onFitView, onNewFromTemplate }: AppShellProps): React
       <StatusBar />
       <ChecksPanel />
       <HelpDrawer />
+      {snap.panels.aeroOpen ? (
+        <div style={{ position: 'absolute', left: 24, top: 48, right: 24, bottom: 36, zIndex: 20 }}>
+          <AeroLab />
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -35,6 +35,7 @@ import type {
   ToolSchema,
 } from '../types';
 import { providerForLog } from '../providers/provider-profile';
+import { readCompletionStream } from './stream-parser';
 
 export interface ModelClient {
   chat(request: ChatRequest): Promise<ChatCompletionResult>
@@ -138,16 +139,19 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
         timeoutPromise,
       ]);
 
-      const rawText = await response.text();
-      const latencyMs = options.clock.now() - startedAt;
-
       if (!response.ok) {
         // 错误体只用于能力字段识别，且**必须**截断 + 脱敏后才允许离开本函数
+        const rawText = await response.text();
         const hint = redactText(rawText, 512);
         throw classifyHttpStatus(response.status, hint, profile.model);
       }
 
-      const parsed = parseCompletion(rawText, profile.model);
+      const contentType = response.headers?.get('content-type') ?? ''
+      const canStream = request.onToken !== undefined && body.stream === true && response.body && contentType.includes('text/event-stream')
+      const parsed = canStream
+        ? await readCompletionStream(response.body!, request.onToken!)
+        : parseCompletion(await response.text(), profile.model);
+      const latencyMs = options.clock.now() - startedAt;
       options.logger.log({
         event: 'ai.model.call_ok',
         timestampMs: options.clock.now(),
@@ -211,10 +215,10 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
 
 interface ChatRequestBody {
   model: string
-  messages: { role: string; content: unknown; tool_call_id?: string; name?: string }[]
+  messages: { role: string; content: unknown; tool_call_id?: string; tool_calls?: ToolCallLike[]; name?: string }[]
   temperature: number
   max_tokens: number
-  stream: false
+  stream: boolean
   top_p?: number
   tools?: ToolSchema[]
   tool_choice?: string
@@ -231,7 +235,7 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
     messages: request.messages.map((message) => toWireMessage(message)),
     temperature: profile.params.temperature,
     max_tokens: Math.max(1, Math.min(request.maxTokens ?? profile.params.maxTokens, profile.params.maxTokens)),
-    stream: false,
+    stream: request.onToken !== undefined && profile.capabilities.streaming !== 'unsupported',
   };
 
   if (profile.params.topP !== null) body.top_p = profile.params.topP;
@@ -247,7 +251,8 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
     if (request.toolChoice !== undefined && profile.capabilities.toolChoice !== 'none') {
       body.tool_choice = request.toolChoice;
     }
-    body.parallel_tool_calls = profile.params.parallelToolCalls;
+    // 只有明确需要并行时才发送；很多兼容服务会拒绝未知的 false 可选字段。
+    if (profile.params.parallelToolCalls) body.parallel_tool_calls = true;
   }
 
   if (request.responseFormat !== undefined) {
@@ -268,6 +273,7 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
 function toWireMessage(message: ChatMessage): ChatRequestBody['messages'][number] {
   const out: ChatRequestBody['messages'][number] = { role: message.role, content: message.content };
   if (message.tool_call_id !== undefined) out.tool_call_id = message.tool_call_id;
+  if (message.tool_calls !== undefined) out.tool_calls = message.tool_calls;
   if (message.name !== undefined) out.name = message.name;
   return out;
 }

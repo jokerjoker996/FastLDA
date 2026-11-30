@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/geometry",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "FastLDA 参数化部件几何：旋翼/螺旋桨/涵道/机臂/机身/电机/标准件/安装点/对称阵列/用户模型替换。纯函数，零运行时依赖，不依赖 Electron/React/DOM。",

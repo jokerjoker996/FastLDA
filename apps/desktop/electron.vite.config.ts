@@ -35,6 +35,7 @@ const alias = {
   '@fastlda/contracts': resolve(repoRoot, 'packages/contracts/src/index.ts'),
   '@fastlda/core': resolve(repoRoot, 'packages/core/src/index.ts'),
   '@fastlda/geometry': resolve(repoRoot, 'packages/geometry/src/index.ts'),
+  '@fastlda/aero': resolve(repoRoot, 'packages/aero/src/index.ts'),
   '@fastlda/io': resolve(repoRoot, 'packages/io/src/index.ts'),
   '@fastlda/ai': resolve(repoRoot, 'packages/ai/src/index.ts'),
   '@fastlda/ui': resolve(repoRoot, 'packages/ui/src/index.ts')

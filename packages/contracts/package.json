@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/contracts",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "FastLDA 跨领域唯一接口源：设计文档 schema、命令信封、会话状态、单位与轴向、版本与迁移",

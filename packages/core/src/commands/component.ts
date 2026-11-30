@@ -271,6 +271,13 @@ export const componentCreate: CommandSpec<ComponentCreatePayload> = {
       params: { ...payload.params },
       paramSources
     };
+    // 参数化旋转部件的生成器都以局部 +Z 为转轴。这里是在声明模板契约，
+    // 不是从网格法向猜测；导入资产仍必须携带自己的 spinAxis。
+    if ((payload.type === 'rot' || payload.type === 'prop' || payload.type === 'duct') &&
+      payload.assetId === undefined && component.params['spinAxis'] === undefined) {
+      component.params['spinAxis'] = [0, 0, 1];
+      paramSources['spinAxis'] = { kind: 'default' };
+    }
     if (payload.role !== undefined) component.role = payload.role;
     if (payload.assetId !== undefined) component.assetId = payload.assetId;
     if (payload.geometry !== undefined) component.geometry = { ...payload.geometry };

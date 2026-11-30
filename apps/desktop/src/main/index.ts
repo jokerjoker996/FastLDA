@@ -50,7 +50,7 @@ if (!gotLock) {
 }
 
 /** Windows 任务栏/通知的分组标识；与 electron-builder.yml 的 appId 保持一致 */
-app.setAppUserModelId('com.fastlda.app')
+app.setAppUserModelId('com.fastlda.copilot')
 
 async function main(): Promise<void> {
   // 无 GPU 是 E2E 稳定性手段（06 §6.2 L4）；默认开着，只有显式要求才关

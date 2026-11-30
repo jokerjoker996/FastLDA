@@ -105,6 +105,8 @@ export interface FastLdaApi {
   /** 交换与校验（归属：交换校验）。序列化在渲染侧，**写盘只在主进程**。 */
   readonly io: {
     exportBinary<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    exportStep<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    exportDesignData<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     importBinary<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     verifyFiles<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     validateDesign<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
@@ -116,5 +118,23 @@ export interface FastLdaApi {
     setCredential<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     clearCredential<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     suggestCommands<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    capabilities<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    testConnection<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    approve<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    cancel<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    setWorkspace<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    setExtension<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    installSkill<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    installPlugin<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    importAttachments<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    /** 拉取并清空主进程中的有界 harness 事件队列。 */
+    events<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    nativeResponse<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    session<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    checkpoints<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    mcp<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    plan<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    terminal<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    agents<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
   }
 }

@@ -23,6 +23,7 @@ import { asPreviewSession } from '../gateway-result';
 import { parsePlanFromToolCall } from '../plan/plan-parser';
 import { validatePlan } from '../plan/plan-validator';
 import type { ParamRangePort } from '../plan/plan-validator';
+import type { HarnessToolContext } from '../harness/types';
 import type { CommandCatalog } from '../commands/command-catalog';
 import type {
   AiContextView,
@@ -66,9 +67,9 @@ export type ToolExecution = ToolExecutionOk | ToolExecutionError
 
 export interface ToolRegistry {
   definitions(): ToolDefinition[]
-  /** 给 `tools` 请求参数用的 JSON Schema（只含模型可调用的工具） */
-  schemas(): ToolSchema[]
-  execute(caller: ToolCaller, name: string, args: Record<string, unknown>): Promise<ToolExecution>
+  /** 给 `tools` 请求参数用的 JSON Schema（只含当前模式真正可调用的工具）。 */
+  schemas(context?: HarnessToolContext): ToolSchema[]
+  execute(caller: ToolCaller, name: string, args: Record<string, unknown>, context?: HarnessToolContext): Promise<ToolExecution>
   /** 权限查询：界面用它决定"这个按钮是不是用户才能点" */
   permissionOf(name: string): ToolPermission | null
 }
@@ -202,8 +203,13 @@ function distance(a: Vec3, b: Vec3): number {
 }
 
 export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
-  function schemas(): ToolSchema[] {
-    return DEFINITIONS.filter((definition) => definition.permission === 'R0' || definition.permission === 'W1').map(
+  function schemas(context?: HarnessToolContext): ToolSchema[] {
+    return DEFINITIONS.filter((definition) => {
+      if (definition.permission !== 'R0' && definition.permission !== 'W1') return false
+      if (context?.mode === 'plan' && definition.permission !== 'R0') return false
+      if (context?.enabledTools && !context.enabledTools.includes(definition.name)) return false
+      return true
+    }).map(
       (definition) => {
         const properties: Record<string, unknown> = {};
         for (const field of definition.fields) properties[field.name] = fieldSpecToJson(field);
@@ -228,10 +234,17 @@ export function createToolRegistry(options: ToolRegistryOptions): ToolRegistry {
     caller: ToolCaller,
     name: string,
     args: Record<string, unknown>,
+    context?: HarnessToolContext,
   ): Promise<ToolExecution> {
     const definition = definitionOf(name);
     if (definition === null) {
       return { ok: false, code: 'AI_E_PERMISSION_DENIED', message: `未知工具：${redactText(name, 64)}` };
+    }
+    if (context?.mode === 'plan' && definition.permission !== 'R0') {
+      return { ok: false, code: 'AI_E_PERMISSION_DENIED', message: '计划模式为强制只读，不能执行修改工具' }
+    }
+    if (context?.enabledTools && !context.enabledTools.includes(name)) {
+      return { ok: false, code: 'AI_E_PERMISSION_DENIED', message: `工具已停用：${name}` }
     }
     if (caller === 'model' && (definition.permission === 'W2' || definition.permission === 'W3' || definition.permission === 'W4')) {
       // 04 §5.2：W2 只允许用户点击；W3/W4 只允许用户

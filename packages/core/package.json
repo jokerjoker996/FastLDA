@@ -1,6 +1,6 @@
 {
   "name": "@fastlda/core",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "FastLDA 内核：设计文档、部件树、参数链接、命令注册表、事务、预览、撤销重做与版本守卫（零 Electron / 零 React / 零 I/O）",

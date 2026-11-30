@@ -31,4 +31,5 @@ export const AI_CHANNELS: readonly string[] = Object.values(AI_IPC)
 /** 主进程 → 渲染进程的事件通道（单向通知，便于面板实时更新） */
 export const AI_EVENTS = {
   statusChanged: 'fastlda:ai/event/status-changed',
+  runEvent: 'fastlda:ai/event/run-event',
 } as const

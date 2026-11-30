@@ -107,9 +107,9 @@ export function sanitizeUserText(input: unknown, maxLength = 64): string {
 
 /** 参数白名单：按部件类型只发"与几何/语义有关"的键（04 §5.4） */
 const PARAM_ALLOW_LIST: Record<string, readonly string[]> = {
-  rot: ['diameter', 'bladeCount', 'spinDir', 'spin', 'display', 'pitchDeg'],
-  prop: ['diameter', 'bladeCount', 'spinDir', 'pitchDeg', 'display'],
-  duct: ['innerDiameter', 'height', 'wallThickness', 'lipRadius', 'tipClearance'],
+  rot: ['diameter', 'bladeCount', 'spinDir', 'spinAxis', 'spin', 'display', 'pitch', 'hubDiameter', 'bladeShape'],
+  prop: ['diameter', 'bladeCount', 'spinDir', 'spinAxis', 'pitch', 'hubDiameter', 'bladeShape', 'display'],
+  duct: ['innerDiameter', 'height', 'wallThickness', 'lipRadius', 'tipClearance', 'spinAxis'],
   arm: ['root', 'tip', 'section', 'diameter', 'taper', 'length'],
   body: ['length', 'width', 'height', 'sections'],
   wing: [

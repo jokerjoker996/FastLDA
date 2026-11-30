@@ -15,7 +15,6 @@ import { deriveFrameFields, deriveParams, formatParamValue } from '../params/der
 import {
   cloneCommands,
   deleteCommands,
-  initFromTemplateCommand,
   linkRemoveCommand,
   renameCommand,
   setFrameCommand,
@@ -23,6 +22,8 @@ import {
 } from '../commands/builders'
 import type { ComponentLike, FrameLike, ParamField, ParamSection } from '../ports'
 import { WingTools } from './WingTools'
+import { RotorAirfoilField } from './RotorAirfoilField'
+import { BodySketch } from './BodySketch'
 
 const TYPE_LABEL: Record<string, string> = {
   asm: '整机',
@@ -80,10 +81,11 @@ export function ParamPanel(): ReactNode {
     return [...deriveParams(primary, { specs, invalid, relationLabels, linkLabels }), deriveFrameFields(primary)]
   }, [doc, primary, snap.fieldErrors, store.ports.paramCatalog])
 
-  const paramSections = sections.filter((s) => s.title !== '位置与朝向')
+  const managedKeys = new Set(['airfoilId', ...(primary?.type === 'body' ? ['shape', 'sections', 'noseCap', 'tailCap'] : [])])
+  const paramSections = sections.map(section => ({ ...section, fields: section.fields.filter(field => !managedKeys.has(field.key)) })).filter((s) => s.title !== '位置与朝向' && s.fields.length > 0)
   const frameSection = sections.find((s) => s.title === '位置与朝向')
 
-  if (!primary) return <ProjectOverview />
+  if (!primary) return null
   if (snap.selection.length > 1) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -146,7 +148,9 @@ export function ParamPanel(): ReactNode {
       </div>
 
       <div style={scrollArea}>
+        {primary.type === 'body' ? <BodySketch key={primary.id} componentId={primary.id} /> : null}
         {primary.type === 'wing' ? <WingTools key={primary.id} componentId={primary.id} /> : null}
+        {primary.type === 'rot' || primary.type === 'prop' ? <RotorAirfoilField component={primary} /> : null}
         {frameSection ? (
           <Collapsible
             title="位置与朝向"
@@ -421,41 +425,4 @@ function roleLabel(role: string): string {
     strut: '撑杆',
   }
   return map[role] ?? role
-}
-
-/** 未选中：项目信息 + 模板入口（S-5：≤2 行文字 + ≤2 个动作）。 */
-function ProjectOverview(): ReactNode {
-  const store = useEditorStore()
-  const snap = useEditor()
-  const doc = snap.document
-  const templates = store.ports.templates?.list() ?? []
-  const componentCount = Object.keys(doc.components).length
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-      <PanelTitle>项目</PanelTitle>
-      <div style={scrollArea}>
-        <div style={{ padding: SPACE.md, font: FONT.body, color: COLORS.text }}>
-          <div style={{ marginBottom: SPACE.xs }}>{doc.meta.name || '未命名项目'}</div>
-          <div style={{ font: FONT.aux, color: COLORS.textDim }}>
-            {componentCount} 个部件 · 版本 {snap.revision} · 单位 mm / deg
-          </div>
-        </div>
-        <div style={{ padding: `0 ${SPACE.md}px ${SPACE.md}px`, display: 'flex', flexWrap: 'wrap', gap: SPACE.xs }}>
-          {templates.length === 0 ? (
-            <div style={{ font: FONT.aux, color: COLORS.textFaint }}>先在「项目」菜单从模板新建</div>
-          ) : (
-            templates.slice(0, 4).map((template) => (
-              <Btn
-                key={template.id}
-                label={template.label}
-                onClick={() => {
-                  store.run([initFromTemplateCommand(template.id)], '新建模板')
-                }}
-              />
-            ))
-          )}
-        </div>
-      </div>
-    </div>
-  )
 }

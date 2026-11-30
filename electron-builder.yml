@@ -1,44 +1,25 @@
-# FastLDA 打包配置 —— **发布配置**（fuse 收紧、无 inspector）
-#
-# 适用版本：electron-builder **26.x**（本次锁定 26.18.0，见根 package.json）。
-# ⚠️ 26 与 27 的配置键不兼容（27 把 files/extraResources 收进 fileOptions、Windows 签名收进
-#    win.sign）。升级到 27 必须整体重写本文件，不要"改一行就升"（06 §9.1 K2）。
-#
-# 与 `electron-builder.test.yml` 的分工（06 §4.4 双配置方案）：
-#   - 本文件 = 发布配置：关闭 nodeCliInspect 等 fuse，只跑 L6 打包冒烟；
-#   - test 配置 = 保留 inspector，供 Playwright L4 交互 E2E。
-#   两者产物不能混用：发布产物不允许附加调试器，测试产物不允许对外分发。
-#
-# 包内布局（与 apps/desktop/src/main/public/paths.ts 严格对应，改一处必须改另一处）：
-#   <install>/resources/app.asar              ← 代码（**不 unpack**，05 §6.4）
-#   <install>/resources/assets/**             ← 标准部件资产 + manifest.json
-#   <install>/resources/docs/**               ← 离线帮助
-#   <install>/resources/{LICENSE,NOTICE,THIRD_PARTY_LICENSES.txt}
-#
-# 包内禁止项（R29 / A25，一票否决）：零 Python 解释器、零 OCCT 原生库、零 OCCT WASM。
+# FastLDA Copilot 正式版打包配置（electron-builder 26.x）
+# 发布配置收紧 fuse；测试配置只用于内部 E2E，绝不对外分发。
 
-appId: com.fastlda.app
-productName: FastLDA
-executableName: FastLDA
+appId: com.fastlda.copilot
+productName: FastLDA Copilot
+executableName: FastLDA-Copilot
 copyright: Copyright © 2026 FastLDA
 
 directories:
-  # 构建产物（electron-vite）在 apps/desktop/out，安装包在根 dist/，两者严格分离（06 §4.2）
   app: apps/desktop
-  output: dist
+  output: dist-copilot-release
   buildResources: assets/build
 
-# 代码进 asar，**不做 asarUnpack**：解包代码会让完整性校验失去意义，也会让可执行文件散落。
 asar: true
 compression: normal
-# 首版不接自动更新：不写 publish 配置，build-manifest 会记录 app-update 未启用（06 §3.4）
 publish: null
-# 无原生模块：跳过 rebuild，避免打包机联网拉 node-gyp
 npmRebuild: false
 nodeGypRebuild: false
 buildDependenciesFromSource: false
+# 使用不含 default_app.asar 的独立 Electron ZIP，避免复制后删除造成文件锁。
+electronDist: ../FastLDA开发工具/electron-v45.4.1-win32-x64-nodefault.zip
 
-# 进 asar 的只有产物与 package.json。源码、测试、脚本一律不进包。
 files:
   - out/**/*
   - package.json
@@ -46,14 +27,12 @@ files:
   - '!**/{test,tests,__tests__,__mocks__}/**'
   - '!**/{.eslintrc,.eslintrc.*,.prettierrc,.prettierrc.*,tsconfig*.json,*.tsbuildinfo}'
 
-# 数据资产**显式声明**（06 §5.3 / K3）：electron-builder 的默认排除规则会静默吃掉
-# .obj/.glb/.stl 一类扩展名，靠默认行为"看起来有"是最容易被漏掉的发布事故。
 extraResources:
   - from: assets
     to: assets
     filter:
       - '**/*'
-      - '!build/**' # 安装器资源（图标）不属于运行时资产
+      - '!build/**'
   - from: docs
     to: docs
     filter:
@@ -64,27 +43,47 @@ extraResources:
     to: NOTICE
   - from: THIRD_PARTY_LICENSES.txt
     to: THIRD_PARTY_LICENSES.txt
+  - from: assets/brand/icon.png
+    to: assets/icon.png
+  - from: assets/brand/splash.png
+    to: assets/splash.png
+
+# Python API 以源码形式交付，不包含 Python 解释器，也不包含任何密钥或测试凭据。
+extraFiles:
+  - from: python-api
+    to: python-api
+    filter:
+      - '**/*'
+      - '!tests/**'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+  - from: RELEASE_NOTES.md
+    to: RELEASE_NOTES.md
 
 win:
+  icon: assets/build/icon.ico
   target:
     - target: nsis
       arch: [x64]
     - target: zip
       arch: [x64]
-  artifactName: ${productName}-${version}-${arch}.${ext}
-  # 首版**不签名**（06 §3.3）：不提供任何证书字段，也不允许用自签证书冒充"已签名"。
-  # 未签名时 SmartScreen 会提示未知发布者，发布说明必须写明（R11 之外的人工义务）。
+  artifactName: FastLDA-Copilot-${version}-${arch}.${ext}
+  # 本版未购买代码签名证书；发布说明必须保留 SmartScreen 提示。
   verifyUpdateCodeSignature: false
 
 nsis:
   include: assets/build/installer.nsh
+  installerIcon: assets/build/installerIcon.ico
+  uninstallerIcon: assets/build/uninstallerIcon.ico
+  installerHeaderIcon: assets/build/installerHeaderIcon.ico
+  installerSidebar: null
+  uninstallerSidebar: null
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: FastLDA
+  shortcutName: FastLDA Copilot
   uninstallDisplayName: ${productName} ${version}
-  # 卸载不动 userData（恢复快照、日志、密钥目录由 01 §6.6.1 管理，不属安装器职责）
   deleteAppDataOnUninstall: false
-  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+  artifactName: FastLDA-Copilot-${version}-setup-${arch}.${ext}

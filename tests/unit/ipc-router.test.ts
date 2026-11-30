@@ -30,8 +30,8 @@ describe('通道白名单', () => {
     }
   })
 
-  it('IPC 载荷上限是 64 MB / 256 MB（A24 的常量来源）', () => {
-    expect(IPC_LIMITS.MAX_SINGLE_FILE_BYTES).toBe(64 * 1024 * 1024)
+  it('IPC 载荷上限是 128 MB / 256 MB（实验 STEP 仍需受上限约束）', () => {
+    expect(IPC_LIMITS.MAX_SINGLE_FILE_BYTES).toBe(128 * 1024 * 1024)
     expect(IPC_LIMITS.MAX_INVOCATION_BYTES).toBe(256 * 1024 * 1024)
     expect(IPC_LIMITS.MAX_SINGLE_FILE_BYTES).toBeLessThan(IPC_LIMITS.MAX_INVOCATION_BYTES)
   })

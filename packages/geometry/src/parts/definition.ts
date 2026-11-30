@@ -23,6 +23,7 @@ import { issue } from '../shared/issues.js'
 import type { MeasureResult, VolumeQuality } from '../shared/measure.js'
 import { measureBodies } from '../shared/measure.js'
 import type { ParamSchema, ParamType, ParamValues } from '../shared/params.js'
+import type { AirfoilGeometry } from '../airfoil/types.js'
 import { defaultOf, resolveParams } from '../shared/params.js'
 import { normalizeLod, type Lod } from '../shared/lod.js'
 import type {
@@ -49,6 +50,7 @@ export interface PartBuildContext {
   params: ParamValues
   /** 用户原始输入，供需要原样结构的参数（`sections`）使用。 */
   raw: Readonly<Record<string, unknown>>
+  airfoils?: Readonly<Record<string, AirfoilGeometry>>
 }
 
 export interface PartBuildResult {
@@ -96,6 +98,8 @@ function toParamKind(type: ParamType): ParamKind {
       return 'int'
     case 'enum':
       return 'enum'
+    case 'string':
+      return 'string'
     case 'bool':
       return 'bool'
     case 'vec3':
@@ -166,7 +170,8 @@ export function generateFromDefinition(
     templateId: definition.templateId,
     lod,
     params: resolved.values,
-    raw: (rawParams ?? {}) as Readonly<Record<string, unknown>>
+    raw: (rawParams ?? {}) as Readonly<Record<string, unknown>>,
+    ...(options.airfoils ? { airfoils: options.airfoils } : {})
   })
 
   const anchors = built.anchors

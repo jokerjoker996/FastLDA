@@ -185,7 +185,7 @@ export interface ComponentMountLike {
   unbound?: boolean
 }
 
-export type ParamValue = number | string | boolean | number[] | Record<string, unknown>
+export type ParamValue = number | string | boolean | ParamValue[] | Record<string, unknown>
 
 export type ParamSourceKind = 'default' | 'manual' | 'link' | 'rule'
 
@@ -410,11 +410,19 @@ export interface RequestInitLike {
   signal?: unknown
 }
 
+export interface ReadableBodyLike {
+  getReader(): {
+    read(): Promise<{ done: boolean; value?: Uint8Array }>
+    releaseLock?(): void
+  }
+}
+
 export interface FetchResponseLike {
   ok: boolean
   status: number
   headers?: { get(name: string): string | null }
   text(): Promise<string>
+  body?: ReadableBodyLike | null
 }
 
 /** 由宿主注入 `fetch`（主进程）或测试注入假实现；内核不见网络全局 */
@@ -486,6 +494,8 @@ export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: MessageContent
   tool_call_id?: string
+  /** assistant 发起工具调用时必须原样保留，否则下一轮 tool 消息会被服务拒绝。 */
+  tool_calls?: ToolCallLike[]
   name?: string
 }
 
@@ -525,6 +535,8 @@ export interface ChatRequest {
   responseFormat?: { name: string; schema: Record<string, unknown> }
   maxTokens?: number
   signal?: unknown
+  /** 可选 SSE 增量正文；工具调用仍在完成后统一返回。 */
+  onToken?: (text: string) => void
 }
 
 /* ────────────────────────── 计划（04 §4.4 / §5.3） ────────────────────────── */
@@ -638,6 +650,16 @@ export interface SafeLoggerPort {
   log(record: SafeLogRecord): void
 }
 
+export interface WebSearchResult {
+  title: string
+  url: string
+  snippet: string
+}
+
+export interface WebSearchPort {
+  search(query: string, limit?: number): Promise<WebSearchResult[]>
+}
+
 /* ────────────────────────── AI 回合结果（给界面） ────────────────────────── */
 
 export type AiTurnStatus =
@@ -655,6 +677,16 @@ export interface AiTurnDegraded {
   hint?: string
 }
 
+export interface AiPlanProposal {
+  id: string
+  sessionId: string
+  title: string
+  steps: string[]
+  assumptions: string[]
+  baseRevision: number
+  status: 'pending' | 'approved' | 'rejected'
+}
+
 export interface AiTurnResult {
   ok: boolean
   status: AiTurnStatus
@@ -663,6 +695,8 @@ export interface AiTurnResult {
   model?: string
   mode?: 'tool_calls' | 'json_plan' | 'text_only'
   assistantText?: string
+  /** 计划模式的正式对象；批准计划不会隐式批准后续工具动作。 */
+  plan?: AiPlanProposal
   intent?: string
   assumptions?: string[]
   needsUserConfirm?: string[]

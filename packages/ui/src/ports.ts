@@ -103,6 +103,7 @@ export interface AssetLike {
 export interface AirfoilLike {
   id: string
   name: string
+  contentHash?: string
   upperPts: [number, number][]
   lowerPts: [number, number][]
 }
@@ -296,6 +297,125 @@ export interface AiPreviewLike {
   diff?: PreviewSessionLike['diff']
 }
 
+export type CopilotMode = 'plan' | 'approval' | 'auto' | 'develop'
+export type CopilotEffort = 'none' | 'low' | 'high' | 'max' | null
+
+export interface CopilotAttachment {
+  id: string
+  name: string
+  kind: string
+  bytes: number
+  sha256: string
+  status: 'ready' | 'warning' | 'error'
+  title: string
+  summary: string
+  metrics: { label: string; value: string }[]
+  warnings: string[]
+  commands?: UiCommand[]
+  actionLabel?: string
+  previewPoints?: [number, number][]
+  context: string
+}
+
+export interface AiActivity {
+  id: string
+  type: string
+  toolName?: string
+  status: 'running' | 'ok' | 'error' | 'cancelled' | 'rejected'
+  summary: string
+  detail?: string
+  timestampMs: number
+}
+
+export interface AiAgentState {
+  id: string
+  role: 'modeling' | 'solver' | 'analysis'
+  task: string
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  result: string
+  error: string | null
+  baseRevision?: number
+  commands?: UiCommand[]
+  messages?: string[]
+}
+
+export interface AiApprovalRequest {
+  approvalId: string
+  aiRunId: string
+  toolName: string
+  summary: string
+  args: Record<string, unknown>
+}
+
+export interface AiRunEvent {
+  type: string
+  aiRunId: string
+  sessionId?: string
+  agentId?: string
+  timestampMs: number
+  toolName?: string
+  callId?: string
+  status?: AiActivity['status']
+  message?: string
+  summary?: string
+  args?: Record<string, unknown>
+  result?: unknown
+  error?: { code: string; message: string; hint?: string }
+  approvalId?: string
+  latencyMs?: number
+}
+
+export interface AiCapabilities {
+  workspaceRoot: string
+  tools: { name: string; description: string; permission: string; enabled: boolean }[]
+  skills: { id: string; name: string; description: string; enabled: boolean; scope: string; path: string; error?: string }[]
+  plugins: { id: string; name: string; version: string; description: string; enabled: boolean; path: string; tools: string[]; error?: string }[]
+  disabledTools: string[]
+}
+
+export interface AiSessionSummary { id: string; title: string; updatedAtMs: number; messageCount: number }
+export interface AiSessionData {
+  id: string
+  title?: string
+  mode: CopilotMode
+  reasoningEffort: CopilotEffort
+  messages: { id: string; role: 'user' | 'assistant'; text: string }[]
+  activities: AiActivity[]
+  attachments: CopilotAttachment[]
+}
+export interface AiCheckpointSummary {
+  id: string
+  runId: string
+  path: string
+  operation: string
+  createdAtMs: number
+  additions: number
+  deletions: number
+  beforeBytes: number
+  afterBytes: number
+}
+export interface AiCheckpointDetail extends AiCheckpointSummary { diff: string; before: string | null; after: string | null }
+export interface AiPlanCard {
+  id: string
+  sessionId: string
+  title: string
+  steps: string[]
+  assumptions: string[]
+  baseRevision: number
+  status: 'pending' | 'approved' | 'rejected'
+}
+export interface AiTerminalSession { id: string; title: string; cwd: string; pid: number | null; status: 'running' | 'closed' | 'error'; createdAtMs: number; droppedChars: number }
+export interface AiTerminalOutput { id: string; status: string; offset: number; output: string; nextOffset: number; droppedChars: number }
+export interface McpServerState {
+  config: { id: string; name: string; transport: 'stdio' | 'http'; command?: string; args?: string[]; url?: string; enabled: boolean }
+  connected: boolean
+  protocolVersion: string | null
+  tools: number
+  error: string | null
+}
+
+export interface CopilotAttachmentInput { name: string; bytes: Uint8Array }
+
 export interface AiPort {
   isConfigured(): boolean
   configure?(input: { baseUrl: string; model: string; secret: string }): Promise<{ ok: true } | { ok: false; message: string; code?: string }>
@@ -303,12 +423,55 @@ export interface AiPort {
     prompt: string
     selection: ComponentId[]
     revision: number
-  }): Promise<{ ok: true; preview: AiPreviewLike } | { ok: false; message: string; code?: string }>
+    webSearch?: boolean
+    searchQuery?: string
+    includeDesign?: boolean
+    mode?: CopilotMode
+    reasoningEffort?: CopilotEffort
+    sessionId?: string
+    enabledTools?: string[]
+    history?: { role: 'user' | 'assistant'; content: string }[]
+    attachmentContext?: string
+  }): Promise<{ ok: true; preview?: AiPreviewLike; answer?: string; aiRunId?: string; plan?: AiPlanCard } | { ok: false; message: string; code?: string; hint?: string }>
+  getCapabilities?(): Promise<{ ok: true; capabilities: AiCapabilities } | { ok: false; message: string; code?: string }>
+  testConnection?(): Promise<{ ok: boolean; message: string; latencyMs?: number; code?: string }>
+  subscribe?(listener: (event: AiRunEvent) => void): () => void
+  respondNative?(callId: string, result: unknown): Promise<boolean>
+  resolveApproval?(approvalId: string, approved: boolean): Promise<boolean>
+  cancel?(aiRunId: string): Promise<boolean>
+  setWorkspace?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
+  setExtension?(kind: 'skill' | 'plugin' | 'tool', id: string, enabled: boolean): Promise<{ ok: true; capabilities: AiCapabilities } | { ok: false; message: string }>
+  installSkill?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
+  installPlugin?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
+  importAttachments?(files?: CopilotAttachmentInput[], document?: DocumentLike): Promise<{ ok: true; attachments: CopilotAttachment[] } | { ok: false; message: string; code?: string }>
+  saveSession?(session: AiSessionData): Promise<boolean>
+  listSessions?(): Promise<AiSessionSummary[]>
+  loadSession?(id?: string): Promise<AiSessionData | null>
+  listCheckpoints?(runId?: string): Promise<AiCheckpointSummary[]>
+  getCheckpoint?(id: string): Promise<AiCheckpointDetail | null>
+  restoreCheckpoint?(input: { id?: string; runId?: string }, sessionId: string): Promise<{ ok: boolean; message?: string }>
+  listMcpServers?(): Promise<McpServerState[]>
+  addMcpServer?(server: McpServerState['config']): Promise<{ ok: boolean; servers: McpServerState[]; message?: string }>
+  connectMcp?(id: string): Promise<{ ok: boolean; servers: McpServerState[]; message?: string }>
+  removeMcp?(id: string): Promise<McpServerState[]>
+  setMcpEnabled?(id: string, enabled: boolean): Promise<McpServerState[]>
+  updatePlan?(id: string, status: 'approved' | 'rejected'): Promise<AiPlanCard | null>
+  listTerminals?(): Promise<AiTerminalSession[]>
+  openTerminal?(title?: string): Promise<AiTerminalSession | null>
+  readTerminal?(id: string, offset?: number): Promise<AiTerminalOutput | null>
+  writeTerminal?(id: string, data: string): Promise<boolean>
+  closeTerminal?(id: string): Promise<boolean>
+  listAgents?(sessionId: string): Promise<AiAgentState[]>
+  launchAgent?(role: AiAgentState['role'], task: string, sessionId: string, mode: CopilotMode): Promise<AiAgentState | null>
+  postAgent?(to: string, body: string, sessionId: string): Promise<boolean>
+  cancelAgent?(id: string): Promise<boolean>
 }
 
 export type FileDialogResult =
   | { ok: true; path?: string; canceled?: boolean; data?: unknown }
   | { ok: false; message: string; code?: string }
+
+export type DesignDataFormat = 'document-json' | 'tree-json' | 'components-csv' | 'airfoil-polars-json'
 
 export interface DesktopPort {
   /** 保存/加载/导出都**只经 IPC**：渲染进程永不直接碰 fs（06 R-E / R-F）。 */
@@ -321,6 +484,14 @@ export interface DesktopPort {
   exportGlb(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
   /** 整个设计导出为单个二进制 STL。 */
   exportStl?(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
+  /** 本地实验：精确参数化部件与网格转换部件混合导出 STEP。 */
+  exportStep?(request: { document: DocumentLike }): Promise<FileDialogResult>
+  /** 导出完整设计、嵌套设计树或部件参数表。 */
+  exportDesignData?(request: {
+    document: DocumentLike
+    format: DesignDataFormat
+    airfoilPolars?: Record<string, AeroAirfoilPolarData>
+  }): Promise<FileDialogResult>
   appInfo?(): { version: string; electron?: string }
 }
 
@@ -355,6 +526,8 @@ export interface EditorPorts {
   ai?: AiPort
   desktop?: DesktopPort
   booleanGeometry?: BooleanGeometryPort
+  aero?: AeroPort
+  aeroWorkspace?: AeroWorkspacePort
   now?: () => number
 }
 
@@ -408,4 +581,200 @@ export interface SelectionSummary {
   count: number
   primary?: ComponentLike
   centroid: Vec3
+}
+
+
+// ───────────────────────────── 自研气动实验端口 ─────────────────────────────
+
+export interface AeroAirfoilPolarData {
+  airfoilId: string
+  source: string
+  series: {
+    reynolds: number
+    mach: number
+    points: { alphaDeg: number; cl: number; cd: number; cm: number }[]
+  }[]
+}
+
+export interface AeroRunOptions {
+  freestream: Vec3
+  angleOfAttackDeg?: number
+  density?: number
+  momentReference?: Vec3
+  spanwisePanels?: number
+  chordwisePanels?: number
+  bodyAxialPanels?: number
+  bodyRadialPanels?: number
+  armAxialPanels?: number
+  armRadialPanels?: number
+  meshQuality?: 'low' | 'medium' | 'high'
+  solverMode?: 'hybrid' | 'panel3d' | 'panel3d-lifting'
+  rotorRpm?: Record<string, number>
+  useAirfoilPolars?: boolean
+  airfoilPolars?: Record<string, AeroAirfoilPolarData>
+  polarReynolds?: number[]
+  polarMach?: number[]
+  polarNCrit?: number
+  kinematicViscosity?: number
+  speedOfSound?: number
+  maxIterations?: number
+  relaxation?: number
+  tolerance?: number
+}
+
+export interface AeroBodyPanelData {
+  vertices: [Vec3, Vec3, Vec3]
+  centroid: Vec3
+  normal: Vec3
+  area: number
+  componentId?: string
+  strength: number
+  cp: number
+  velocity: Vec3
+  force: Vec3
+}
+
+export interface AeroWingPanelData {
+  boundRight: Vec3
+  boundLeft: Vec3
+  control: Vec3
+  boundMidpoint: Vec3
+  normal: Vec3
+  area: number
+  componentId?: string
+  gamma: number
+  sectionCl: number
+  sectionCd?: number
+  sectionCm?: number
+  profileDrag?: number
+  reynolds?: number
+  mach?: number
+  polarStatus?: 'ok' | 'outside-cl' | 'no-data'
+  polarMessage?: string
+  inducedVelocity: Vec3
+  localVelocity: Vec3
+  force: Vec3
+}
+
+export interface AeroFilamentData {
+  boundRight: Vec3
+  boundLeft: Vec3
+  farRight: Vec3
+  farLeft: Vec3
+  gamma: number
+  componentId?: string
+}
+
+export interface AeroWakeData {
+  center: Vec3
+  axis: Vec3
+  radius: number
+  farWakeRadius: number
+  inducedVelocityAtDisk: number
+  wakeDirection: Vec3
+  componentId: string
+  ductId?: string
+}
+
+export interface AeroRotorData {
+  componentId: string
+  name: string
+  center: Vec3
+  axis: Vec3
+  radius: number
+  ductId?: string
+  tipClearance?: number
+  result?: { thrust: number; torque: number; power: number }
+}
+
+export interface AeroDisplayMeshData {
+  componentId: string
+  componentName: string
+  componentType: string
+  /** 世界坐标 m。 */
+  positions: number[]
+  indices: number[]
+  values: number[]
+  scalar: 'cp' | 'sectionCl' | 'none'
+}
+
+export interface AeroResultData {
+  summary: {
+    referenceArea: number
+    cl: number
+    lift: number
+    force: Vec3
+    moment: Vec3
+    profileDrag?: number
+    profileMoment?: Vec3
+    stalledPanels?: number
+    polarMissingPanels?: number
+    maxNormalResidual: number
+    bodyCpMin: number
+    bodyCpMax: number
+  }
+  conditions: {
+    speed: number
+    angleOfAttackDeg: number
+    density: number
+    freestream: Vec3
+    solverMode: 'hybrid' | 'panel3d' | 'panel3d-lifting'
+  }
+  /** 本次实际使用的有效极曲线，供同文档同工况缓存复用。 */
+  airfoilPolars?: Record<string, AeroAirfoilPolarData>
+  wingPanels: AeroWingPanelData[]
+  bodyPanels: AeroBodyPanelData[]
+  filaments: AeroFilamentData[]
+  rotorModels: AeroRotorData[]
+  wakes: AeroWakeData[]
+  displayMeshes: AeroDisplayMeshData[]
+  fieldSamples: { position: Vec3; velocity: Vec3 }[]
+  iterations: number
+  converged: boolean
+  residualHistory: number[]
+  warnings: string[]
+}
+
+export interface AeroRunControl {
+  signal?: AbortSignal
+  onProgress?(stage: 'polars' | 'solve' | 'visualize'): void
+}
+
+export interface AeroPort {
+  run(document: DocumentLike, options: AeroRunOptions, control?: AeroRunControl): Promise<AeroResultData>
+}
+
+export interface AeroWorkspaceSetup {
+  speedMps: number
+  angleOfAttackDeg: number
+  temperatureC: number
+  pressureKpa: number
+  rpm: number
+  spanwisePanels: number
+  chordwisePanels: number
+  meshQuality: 'low' | 'medium' | 'high'
+  solverMode: 'hybrid' | 'panel3d' | 'panel3d-lifting'
+  useAirfoilPolars: boolean
+  polarNCrit: number
+}
+
+export interface AeroWorkspaceSnapshot {
+  setup: AeroWorkspaceSetup
+  busy: boolean
+  stage: 'idle' | 'polars' | 'solve' | 'visualize'
+  error: string | null
+  result: AeroResultData | null
+  resultRevision: number | null
+  jobId: string | null
+  loadedPolars: Record<string, AeroAirfoilPolarData> | null
+  polarNotice: string | null
+}
+
+export interface AeroWorkspacePort {
+  getSnapshot(): AeroWorkspaceSnapshot
+  subscribe(listener: () => void): () => void
+  setSetup(patch: Partial<AeroWorkspaceSetup>): AeroWorkspaceSetup
+  setLoadedPolars(polars: Record<string, AeroAirfoilPolarData> | null, notice?: string | null): void
+  run(document: DocumentLike): Promise<AeroResultData>
+  cancel(): void
 }

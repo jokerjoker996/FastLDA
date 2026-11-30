@@ -1,7 +1,7 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useEditor, useEditorStore } from '../hooks/useEditor'
 import { setParamCommand, setWingSectionsCommand } from '../commands/builders'
-import { sketchSectionsFromParams, sketchSectionsPayload, validateSketchSections, type SketchSection } from '../wing/sketch'
+import { redistributeSections, sketchSectionsFromParams, sketchSectionsPayload, validateSketchSections, type SketchSection } from '../wing/sketch'
 import { outlineFromSections, planformOutlinePayload, readPlanformOutline, resizeOutlineEdge, sectionsFromPlanformOutline, type PlanPoint } from '../wing/planform'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { Btn } from './common'
@@ -22,6 +22,7 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
   const component = snap.document.components[componentId]
   const [sections, setSections] = useState<SketchSection[]>(() => initialSections ? initialSections.map(section => ({ ...section, source: { ...section.source } })) : component ? sketchSectionsFromParams(component.params) : [])
   const [outline, setOutline] = useState<PlanPoint[]>(() => initialOutline ? initialOutline.map(point => [...point]) : component ? readPlanformOutline(component.params, sections) : [])
+  const [sectionCount, setSectionCount] = useState(() => Math.min(12, Math.max(2, sections.length)))
   const [mode, setMode] = useState<'outline' | 'sections'>('outline')
   const [drag, setDrag] = useState<Drag | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
@@ -70,9 +71,10 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
   const finishDraft = (): void => {
     try {
       const nextOutline = draftPoints.filter((point, index) => index === 0 || Math.hypot(point[0] - draftPoints[index - 1]![0], point[1] - draftPoints[index - 1]![1]) > 1e-6)
-      const nextSections = sectionsFromPlanformOutline(nextOutline, 8)
+      const nextSections = sectionsFromPlanformOutline(nextOutline, sectionCount)
       setOutline(nextOutline)
       setSections(nextSections)
+      setSectionCount(nextSections.length)
       setSelected(null)
       setSelectedPoint(null)
       setDrawing(false)
@@ -86,7 +88,7 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
 
   const apply = (): void => {
     try {
-      const nextSections = mode === 'outline' ? sectionsFromPlanformOutline(outline, 8) : sections
+      const nextSections = mode === 'outline' ? sectionsFromPlanformOutline(outline, sectionCount) : sections
       const nextOutline = mode === 'outline' ? outline : outlineFromSections(nextSections)
       const problems = validateSketchSections(nextSections)
       setErrors(problems)
@@ -108,6 +110,35 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
   const updateSelected = (patch: Record<string, unknown>): void => {
     if (selected === null) return
     setSections(current => current.map((section, index) => index === selected ? { ...section, source: { ...section.source, ...patch } } : section))
+  }
+  const updateSelectedGeometry = (patch: Partial<Pick<SketchSection, 'stationSpan' | 'leX' | 'chord'>>): void => {
+    if (selected === null) return
+    setSections(current => current.map((section, index) => index === selected ? { ...section, ...patch } : section))
+  }
+  const showSections = (): void => {
+    if (mode === 'sections') return
+    try {
+      const next = sectionsFromPlanformOutline(outline, sectionCount)
+      setSections(next)
+      setSectionCount(next.length)
+      setMode('sections')
+      setSelectedPoint(null)
+      setSelected(null)
+      setErrors([])
+    } catch (caught) {
+      setErrors([caught instanceof Error ? caught.message : '截面生成失败'])
+    }
+  }
+  const applySectionCount = (): void => {
+    try {
+      const next = redistributeSections(sections, sectionCount)
+      setSections(next)
+      setOutline(outlineFromSections(next))
+      setSelected(null)
+      setErrors([])
+    } catch (caught) {
+      setErrors([caught instanceof Error ? caught.message : '截面数量无效'])
+    }
   }
   const chooseEdge = (index: number): void => {
     const a = outline[index]!
@@ -178,7 +209,7 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
       </svg>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: SPACE.xs, marginTop: SPACE.sm }}>
         <Btn label="轮廓" active={mode === 'outline'} onClick={() => { setMode('outline'); setSelected(null) }} />
-        <Btn label="截面" active={mode === 'sections'} onClick={() => { setSections(sectionsFromPlanformOutline(outline, 8)); setMode('sections'); setSelectedPoint(null) }} />
+        <Btn label="截面与翼型" active={mode === 'sections'} onClick={showSections} />
         <Btn label={drawing ? '取消绘制' : '绘制轮廓'} active={drawing} onClick={() => { setDrawing(!drawing); setDraftPoints([]); setDrag(null); if (!drawing) setMode('outline') }} />
         {drawing ? <Btn label="闭合轮廓" tone="accent" disabled={draftPoints.length < 3} onClick={finishDraft} /> : null}
         <Btn label="捕捉 10 mm" active={snapGrid} onClick={() => setSnapGrid(!snapGrid)} />
@@ -201,6 +232,10 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
             setOutline(outline.filter((_, index) => index !== selectedPoint)); setSelectedPoint(null)
           }} />
         </> : <>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: SPACE.sm, font: FONT.body, color: COLORS.textDim }}>截面数量
+            <input aria-label="截面数量" type="number" min={2} max={12} step={1} value={sectionCount} onChange={event => setSectionCount(Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') applySectionCount() }} style={{ width: 56, height: 24, boxSizing: 'border-box', background: COLORS.panel, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 4, padding: '0 4px' }} />
+          </label>
+          <Btn label="应用数量" onClick={applySectionCount} />
           <Btn label="新增截面" onClick={() => {
             if (sections.length >= 12) return
             const ordered = [...sections].sort((a, b) => a.stationSpan - b.stationSpan)
@@ -208,11 +243,17 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
             const b = ordered[Math.min(Math.floor((ordered.length - 1) / 2) + 1, ordered.length - 1)]!
             const created: SketchSection = { stationSpan: a === b ? a.stationSpan + 100 : (a.stationSpan + b.stationSpan) / 2, leX: (a.leX + b.leX) / 2, chord: (a.chord + b.chord) / 2, source: { ...a.source } }
             delete created.source['sid']
-            setSections([...sections, created]); setSelected(sections.length)
+            const next = [...sections, created].sort((left, right) => left.stationSpan - right.stationSpan)
+            setSections(next)
+            setSectionCount(next.length)
+            setSelected(next.indexOf(created))
           }} disabled={sections.length >= 12} />
           <Btn label="删除截面" disabled={selected === null || sections.length <= 2} onClick={() => {
             if (selected === null || sections.length <= 2) return
-            setSections(sections.filter((_, index) => index !== selected)); setSelected(null)
+            const next = sections.filter((_, index) => index !== selected)
+            setSections(next)
+            setSectionCount(next.length)
+            setSelected(null)
           }} />
         </>}
         <Btn label="取消" onClick={onClose} />
@@ -225,6 +266,9 @@ export function WingSketch({ componentId, onClose, initialSections, initialOutli
         <Btn label="应用长度" onClick={applyEdgeLength} />
       </div> : null}
       {selectedSection ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: SPACE.sm, marginTop: SPACE.md, font: FONT.body, color: COLORS.textDim }}>
+        <label>站位 mm<input aria-label="截面站位" type="number" step={1} value={selectedSection.stationSpan} onChange={event => updateSelectedGeometry({ stationSpan: Number(event.target.value) })} style={{ display: 'block', width: '100%', background: COLORS.panel, color: COLORS.text, border: `1px solid ${COLORS.border}` }} /></label>
+        <label>前缘 X mm<input aria-label="前缘 X" type="number" step={1} value={selectedSection.leX} onChange={event => updateSelectedGeometry({ leX: Number(event.target.value) })} style={{ display: 'block', width: '100%', background: COLORS.panel, color: COLORS.text, border: `1px solid ${COLORS.border}` }} /></label>
+        <label>弦长 mm<input aria-label="截面弦长" type="number" min={0.01} step={1} value={selectedSection.chord} onChange={event => updateSelectedGeometry({ chord: Number(event.target.value) })} style={{ display: 'block', width: '100%', background: COLORS.panel, color: COLORS.text, border: `1px solid ${COLORS.border}` }} /></label>
         <label>翼型<select aria-label="截面翼型" value={String(selectedSection.source['airfoilId'] ?? component?.params['airfoilId'] ?? '')} onChange={event => updateSelected({ airfoilId: event.target.value || undefined })} style={{ display: 'block', width: '100%', background: COLORS.panel, color: COLORS.text, border: `1px solid ${COLORS.border}` }}>
           <option value="">默认翼型</option>{Object.values(snap.document.airfoils ?? {}).map(airfoil => <option key={airfoil.id} value={airfoil.id}>{airfoil.name}</option>)}
         </select></label>

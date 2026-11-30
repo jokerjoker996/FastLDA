@@ -16,6 +16,7 @@ import { GeometryError, hasError } from '../shared/issues.js'
 import type { MeasureResult, VolumeQuality } from '../shared/measure.js'
 import type { Lod } from '../shared/lod.js'
 import type { GeneratedPart, ParamRecord } from './types.js'
+import type { AirfoilGeometry } from '../airfoil/types.js'
 import type { PartDefinition } from './definition.js'
 import { generateFromDefinition } from './definition.js'
 import { getTemplate, requireTemplate, listTemplates } from './registry.js'
@@ -26,6 +27,7 @@ export interface PartSpecInput {
   params?: ParamRecord | Readonly<Record<string, unknown>>
   /** `preview` 用低分段（拖动中），省略 = `final`。 */
   lod?: Lod
+  airfoils?: Readonly<Record<string, AirfoilGeometry>>
 }
 
 export interface PartGeneration {
@@ -49,7 +51,8 @@ export function generatePart(spec: PartSpecInput | string, params?: Readonly<Rec
   ensureDefaultTemplates()
   const template = requireTemplate(normalized.templateId)
   return template.generate((normalized.params ?? {}) as ParamRecord, {
-    preview: normalized.lod === 'preview'
+    preview: normalized.lod === 'preview',
+    ...(normalized.airfoils ? { airfoils: normalized.airfoils } : {})
   })
 }
 

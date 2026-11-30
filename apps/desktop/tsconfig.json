@@ -11,6 +11,7 @@
       "@fastlda/contracts": ["packages/contracts/src/index.ts"],
       "@fastlda/core": ["packages/core/src/index.ts"],
       "@fastlda/geometry": ["packages/geometry/src/index.ts"],
+      "@fastlda/aero": ["packages/aero/src/index.ts"],
       "@fastlda/io": ["packages/io/src/index.ts"],
       "@fastlda/ai": ["packages/ai/src/index.ts"],
       "@fastlda/ui": ["packages/ui/src/index.ts"]
