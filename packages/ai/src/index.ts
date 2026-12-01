@@ -160,6 +160,8 @@ export type {
 } from './tools/tool-registry';
 
 /* ── 编排 ── */
+export { generateDesignTree } from './design/generate-design-tree';
+export type { GenerateDesignTreeInput, GeneratedDesignTreeTurn, DesignTreeChatRequest } from './design/generate-design-tree';
 export { createAiPolicy, createAiService, toolsUsable } from './session/ai-service';
 export type {
   AiService,

@@ -23,6 +23,7 @@ import {
   frameRingDefinition,
   hubDefinition
 } from './standard-parts.js'
+import { wingSectionsDefinition, wingTemplateDefinition } from './wing-template.js'
 
 /** 首版由本包（02 部件几何）提供的全部模板定义。 */
 export const DEFAULT_PART_DEFINITIONS: readonly PartDefinition[] = [
@@ -34,7 +35,9 @@ export const DEFAULT_PART_DEFINITIONS: readonly PartDefinition[] = [
   hubDefinition,
   envelopeDefinition,
   frameRingDefinition,
-  canopyDefinition
+  canopyDefinition,
+  wingTemplateDefinition,
+  wingSectionsDefinition
 ]
 
 /**

@@ -12,3 +12,6 @@ dependencies = []
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["fastlda*"]
+
+[tool.setuptools.package-data]
+fastlda = ["template-catalog.json"]

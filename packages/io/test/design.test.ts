@@ -144,6 +144,8 @@ describe('parseDesign（打开文件）', () => {
     const { document, ids } = createQuadFixture()
     const broken = JSON.parse(JSON.stringify(document)) as Record<string, unknown>
     const components = broken['components'] as Record<string, Record<string, unknown>>
+    // I10 的 stationSpan 规则只适用于翼面；旧用例误把旋翼当翼面，修正夹具类型。
+    ;(components[ids.rotorA] as Record<string, unknown>)['type'] = 'wing'
     const params = (components[ids.rotorA] as Record<string, unknown>)['params'] as Record<string, unknown>
     params['sections'] = [
       { sid: 'sec_a', stationSpan: 100, chord: 200, leOffset: [0, 0, 0], twistDeg: 0 },
@@ -217,5 +219,32 @@ describe('结构校验的分级', () => {
     const result = validateDesignDocument(modified)
     expect(result.ok).toBe(true)
     expect(result.issues.some((issue) => issue.code === 'W_SCHEMA_COMPONENT_TYPE')).toBe(true)
+  })
+
+  it('机身自定义 sections 不套用翼面 stationSpan；翼面错误仍被定位', () => {
+    // Arrange
+    const { document, ids } = createQuadFixture()
+    const modified = JSON.parse(JSON.stringify(document)) as Record<string, any>
+    modified.components[ids.body].params.sections = [
+      { station: 0, width: 100, height: 80, family: 'custom', customLoop: [[-1, -1], [1, -1], [0, 1]] },
+      { station: 1, width: 80, height: 60, family: 'custom', customLoop: [[-1, -1], [1, -1], [0, 1]] },
+    ]
+    // Act
+    const bodyResult = validateDesignDocument(modified)
+    // Assert
+    expect(bodyResult.issues.filter(issue => issue.message.includes('stationSpan'))).toEqual([])
+    expect(bodyResult.ok).toBe(true)
+    // Act: 真正的翼面仍执行 stationSpan 严格递增检查
+    modified.components.wing_test = {
+      id: 'wing_test', type: 'wing', name: '测试翼面', parentId: null, order: 0,
+      frame: { position: [0, 0, 0], rotationDeg: [0, 0, 0] },
+      params: { wingMode: 'sections', airfoilId: '', incidenceDeg: 0, sections: [{ stationSpan: 10 }, { stationSpan: 0 }] },
+      paramSources: {},
+    }
+    modified.rootOrder.push('wing_test')
+    const wingResult = validateDesignDocument(modified)
+    // Assert
+    expect(wingResult.ok).toBe(false)
+    expect(wingResult.issues.some(issue => issue.code === 'E_SCHEMA_WING_SECTION' && issue.path.includes('stationSpan'))).toBe(true)
   })
 })

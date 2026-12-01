@@ -14,7 +14,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fastlda/contracts": "workspace:*"
+    "@fastlda/contracts": "workspace:*",
+    "@fastlda/core": "workspace:*",
+    "@fastlda/geometry": "workspace:*"
   },
   "license": "LicenseRef-FastLDA-Internal"
 }

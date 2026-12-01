@@ -103,7 +103,11 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.19.2)(happy-dom@20.14.6)(jiti@2.7.0)
 
-  packages/ai: {}
+  packages/ai:
+    dependencies:
+      '@fastlda/io':
+        specifier: workspace:*
+        version: link:../io
 
   packages/contracts: {}
 
@@ -127,6 +131,12 @@ importers:
       '@fastlda/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@fastlda/core':
+        specifier: workspace:*
+        version: link:../core
+      '@fastlda/geometry':
+        specifier: workspace:*
+        version: link:../geometry
 
   packages/ui:
     dependencies:
@@ -136,6 +146,9 @@ importers:
       '@fastlda/geometry':
         specifier: workspace:*
         version: link:../geometry
+      '@fastlda/io':
+        specifier: workspace:*
+        version: link:../io
     devDependencies:
       '@types/react':
         specifier: ^19.1.0

@@ -1,47 +1,81 @@
 # FastLDA Python API
 
-FastLDA Copilot 1.0.0 的离线设计与数据导出 API，支持 Python 3.10+，无第三方依赖。
+离线参数化建模与训练数据生产 API，支持 Python 3.10+，纯编辑路径无第三方依赖。
 
-**完整接口说明见：[PythonAPI_说明表](PythonAPI_说明表.md)。**
+**完整接口与限制见：[PythonAPI_说明表](PythonAPI_说明表.md)。**
 
-快速开始：
+## 快速开始
+
+在源码仓库根目录：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\python-api"
-python .\python-api\examples\basic_usage.py
+python .\python-api\examples\parametric_aircraft.py
 ```
 
-最小代码：
+也可以安装到当前 Python 环境：
+
+```powershell
+python -m pip install .\python-api
+```
+
+## 创建、编辑、验证、保存
 
 ```python
 from fastlda import Design
 
-design = Design.load("aircraft.fastlda")
-design.add_nose_rotor(diameter=300, blade_count=3)
-design.save("modified.fastlda")
-design.export_data("components.csv", "components-csv")
-```
-
-## 自定义机身与共享翼型
-
-```python
-from fastlda import Design
-
-design = Design.new("自定义演示")
+design = Design.new("复合验证机")
 with design.transaction():
-    body = design.add_custom_body(length=700)  # 默认三个可编辑矩形截面
-    airfoil_id = design.add_airfoil(
-        name="我的翼型",
-        license_name="User supplied",
-        upper=[[0, 0], [0.25, 0.08], [0.5, 0.07], [1, 0]],
-        lower=[[0, 0], [0.25, 0.025], [0.5, 0.02], [1, 0]],
-    )
-    rotor = design.add_rotor(parent_id=body.id, airfoil_id=airfoil_id, diameter=320)
+    body = design.add_custom_body(length=700)  # 三个可编辑矩形截面
+    wing = design.add_wing(parent_id=body.id, span=1500, root_chord=300)
+    arm = design.add_arm(parent_id=body.id, tip=(400, 0, 0))
+    rotor = design.add_rotor(parent_id=arm.id, diameter=300, blade_count=2)
+    design.set_global("rotor_diameter", 300)
+    design.link_global("rotor_diameter", rotor.id, "diameter")
+    wing.set_params({"span": 1600, "incidenceDeg": 2})
 
-design.save("custom.fastlda")
+report = design.validate()  # 需要 Node.js 24+ 和随仓库提供的无窗口 CLI
+assert report["ok"], report["issues"]
+design.save("aircraft.fastlda")
+design.export_data("aircraft-tree.json", "tree-json")
 ```
 
-- `add_custom_body(sections=[(station, [[y, z], ...]), ...])`：3–8 个严格递增站位，每站 3–128 个有限毫米点；自动居中、统一 CCW，自交或非法输入原子失败。
-- `add_airfoil()`：上下表面均按前缘到后缘、归一化 x=0..1；名称与许可必填。
-- `add_rotor()`：2–6 叶，支持 `airfoil_id`、`pitch`、`hub_diameter`、`hub_height`、`blade_shape`；引用必须先存在。
-- 坐标只存于文档翼型库，旋翼参数只保存 `airfoilId`。所有方法沿用同一事务、撤销与项目保存流程。
+常用方法包括 `add_body`、`add_custom_body`、`add_arm`、`add_rotor`、`add_rotor_disk`、`add_duct`、`add_motor`、`add_wing`、`add_envelope`、`add_hub`、`add_frame_ring`、`add_canopy`、`add_airfoil` 和 `add_naca4`。
+
+其余模板使用统一入口：
+
+```python
+part = design.add_parametric(
+    "fastlda.envelope", "load", name="电池包络",
+    params={"size": [160, 90, 45], "kind": "battery"},
+)
+print(Design.template_parameters("fastlda.envelope"))
+```
+
+## 从 LLM 生成树创建正式设计
+
+```python
+from fastlda import Design
+
+candidate = {
+    "schema": "fastlda.design-tree-gen/v1",
+    "roots": [{
+        "ref": "body", "type": "body",
+        "geometry": {"templateId": "fastlda.body"},
+        "params": {"length": 600, "width": 200, "height": 100},
+    }],
+}
+
+design = Design.from_generated_tree(candidate, seed="training-task-0001")
+```
+
+也可以直接传入带 Markdown 围栏的模型原文：`Design.from_generated_text(text, seed="training-task-0001")`。相同输入、seed、模板版本和编译器版本产生相同正式 ID 与规范化文档。
+
+该入口使用无窗口 TypeScript 核心，不调用模型服务，不执行候选中的代码。失败抛出带 `code`、`path`、`report` 的 `DesignError`；不会生成或覆盖正式输出。
+
+## 环境边界
+
+- **仅编辑、事务、导入导出**：Python 标准库即可。
+- **短引用编译、核心校验、真实几何干跑**：需要 Node.js 24+；在源码仓库会自动找到 `scripts/fastlda-design.mjs`，其他位置传 `cli_path`。
+- API 不远程控制正在运行的窗口，不调用 CFD 求解器，不下载模型或翼型，不读写 Copilot 密钥。
+- 校验报告必须分别查看 `structureStatus`、`geometryStatus`、`requirementsStatus`；`requirementsStatus="skipped"` 不是需求已通过。

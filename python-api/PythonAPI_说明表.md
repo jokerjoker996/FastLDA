@@ -1,140 +1,175 @@
 # FastLDA Copilot 1.0.0 · Python API 说明表
 
-## 1. 适用范围
+## 1. 能力与运行边界
 
-- Python 3.10 或更高版本，**无第三方依赖**。
-- 直接读取、创建和修改 `.fastlda` 项目包及设计 JSON。
-- 支持参数化部件、批量设计、事务、撤销重做，以及三种设计数据导出。
-- 当前版本操作的是**离线设计文件**，不远程控制正在运行的 FastLDA 窗口，也不调用 Copilot、CFD 或性能分析。
+- Python 3.10+；文档编辑、事务、项目包和数据导出仅使用标准库。
+- 读取／创建 `.fastlda` 项目包、完整设计 JSON 和严格设计树 JSON。
+- 常用部件快捷方法 + `add_parametric()` 通用模板入口；模板默认值与参数目录由 TypeScript 注册表生成。
+- `from_generated_tree/text()` 与 `validate()` 调用同一无窗口核心，需要 Node.js 24+ 和 `scripts/fastlda-design.mjs`。
+- 不远程控制正在运行的窗口，不调用 Copilot、CFD 或性能求解，不执行任意 Python/Shell，不下载远程资产。
 
-## 2. 安装与运行
-
-安装版进入安装目录，便携版进入解压目录，以下两种方式任选其一。
-
-### 方式 A：直接加入 PYTHONPATH（无需安装）
-
-PowerShell：
+安装或直接运行：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\python-api"
-python -c "from fastlda import Design; print(Design.new('测试').summary())"
+python -m pip install .\python-api                 # 可选安装
+python .\python-api\examples\parametric_aircraft.py
 ```
 
-### 方式 B：安装到当前 Python 环境
-
-```powershell
-python -m pip install .\python-api
-```
-
-运行完整示例：
-
-```powershell
-python .\python-api\examples\basic_usage.py
-# 或处理已有项目
-python .\python-api\examples\basic_usage.py "你的项目.fastlda"
-```
-
-## 3. 最小示例
+## 2. 参数化建模
 
 ```python
 from fastlda import Design
 
-design = Design.load("aircraft.fastlda")
-body = design.find_one(type="body")
-rotor = design.add_nose_rotor(body_id=body.id, diameter=300, blade_count=3)
-
+design = Design.new("参数化复合验证机")
 with design.transaction():
-    rotor.set_param("diameter", 360)
-    body.set_param("length", 240)
+    body = design.add_body(length=600, width=200, height=100)
+    airfoil = design.add_naca4("0012", points=41)
+    wing = design.add_wing(
+        parent_id=body.id, airfoil_id=airfoil,
+        span=1500, root_chord=300, tip_chord=180,
+        sweepDeg=8, incidenceDeg=2,
+    )
+    arm = design.add_arm(parent_id=body.id, tip=(400, 0, 0), section="round")
+    rotor = design.add_rotor(parent_id=arm.id, diameter=300, blade_count=2)
+    design.set_global("rotor_diameter", 320)
+    design.link_global("rotor_diameter", rotor.id, "diameter", expr="clamp(x, 50, 3000)")
+    wing.set_params({"span": 1600, "tipChord": 170})
 
-design.save("modified.fastlda")
-design.export_data("tree.json", "tree-json")
-design.export_data("components.csv", "components-csv")
-print(design.summary())
+report = design.validate()
+assert report["ok"], report["issues"]
+design.save("aircraft.fastlda")
+design.export_data("aircraft-tree.json", "tree-json")
 ```
 
-## 4. 设计对象 API
+### 部件与模板
 
-| 分类 | API | 作用 | 主要参数与返回 |
-|---|---|---|---|
-| 创建 | `Design.new(name="未命名设计")` | 创建空白设计 | 返回 `Design`，初始版本为 1 |
-| 读取 | `Design.load(path)` | 读取 `.fastlda` ZIP 项目包或设计 JSON | 返回 `Design`；不支持的格式抛出 `DesignError` |
-| 保存 | `design.save(path=None)` | 原子保存设计；按扩展名选择项目包或 JSON | 返回保存后的 `Path`；首次保存必须给路径 |
-| 快照 | `design.to_dict()` | 取得完整文档深拷贝 | 返回 `dict`，修改副本不会影响原设计 |
-| 摘要 | `design.summary()` | 查看名称、版本、部件数和分类统计 | 返回统计字典 |
-| 部件列表 | `design.components` | 取得全部部件引用 | 返回 `list[Component]` |
-| 按 ID | `design.get(component_id)` | 精确读取一个部件 | 返回 `Component`；不存在则报错 |
-| 查询 | `design.find(name=None, type=None, role=None)` | 按名称片段、类型或翼面角色筛选 | 返回 `list[Component]` |
-| 唯一查询 | `design.find_one(**criteria)` | 要求结果恰好一个 | 返回 `Component`；0 个或多个均报错 |
-| 通用创建 | `design.add_component(type, **options)` | 创建任意受支持部件 | 可设父级、位置、姿态、参数、几何模板、角色和标签 |
-| 快速机身 | `design.add_body(...)` | 创建 `fastlda.body` 三轴椭球 | 可设长、宽、高和位置 |
-| 自定义机身 | `design.add_custom_body(...)` | 创建 3–8 个可编辑 Y/Z 截面的放样机身 | 默认三个矩形；支持自定义点列、长度和位置，非法输入原子失败 |
-| 翼型资产 | `design.add_airfoil(...)` | 注册归一化上下表面与许可信息 | 返回共享翼型 ID；上下表面按前缘到后缘排列 |
-| 旋翼 | `design.add_rotor(...)` | 创建 `fastlda.rot.prop` 参数化旋翼 | 直径、2–6 叶、位置、旋向、共享翼型、桨距、桨毂与外形族 |
-| 机头旋翼 | `design.add_nose_rotor(...)` | 按机身长度自动计算 +X 机头位置 | 位置为 `[机身长度/2+20,0,0]`，姿态为 `[0,90,0]` |
-| 参数 | `design.set_param(id, name, value)` | 修改参数并标记为手动来源 | 非法桨叶数或非正尺寸会被拒绝 |
-| 位姿 | `design.set_frame(id, position=None, rotation_deg=None)` | 修改位置或欧拉角 | 三元数值数组，单位 mm / deg |
-| 删除 | `design.remove_component(id, cascade=False)` | 删除部件并清理相关链接和关系 | 有子级时需显式 `cascade=True` |
-| 事务 | `with design.transaction(): ...` | 将多次修改合并为一个版本和一次撤销 | 异常时整组回滚；可嵌套 |
-| 撤销 | `design.undo()` | 恢复上一笔修改前的设计 | 成功返回 `True`，同时产生新的版本号 |
-| 重做 | `design.redo()` | 恢复被撤销的修改 | 成功返回 `True` |
-| 历史状态 | `design.can_undo` / `design.can_redo` | 判断是否可撤销或重做 | 布尔值 |
-| 设计树 | `design.design_tree()` | 生成嵌套父子层级 | 返回 `fastlda.design-tree/v1` 字典 |
-| CSV | `design.components_csv()` | 生成带 UTF-8 BOM 的部件参数表 | 返回 CSV 字符串 |
-| 数据导出 | `design.export_data(path, format)` | 导出三种数据格式之一 | 格式见下表，返回输出 `Path` |
+| 快捷方法 | 模板 / 用途 | 关键输入 |
+|---|---|---|
+| `add_body()` | `fastlda.body` 快速椭球机身 | `length/width/height/position` |
+| `add_custom_body()` | 同一机身模板的自定义截面模式 | 3–8 个递增 `station`，每站 3–128 个 `[y,z]` 毫米点 |
+| `add_arm()` | `fastlda.arm` 两点式机臂 | `root/tip/section/diameter/taper/width/height` |
+| `add_rotor()` | `fastlda.rot.prop` 叶片旋翼 | `diameter/blade_count/spin_dir/airfoil_id/pitch/blade_shape` |
+| `add_rotor_disk()` | `fastlda.rot.disk` 轻量桨盘 | 注册表键 `diameter/discThickness/...` |
+| `add_duct()` | `fastlda.duct` 涵道 | `inner_diameter/height/wall_thickness/lip_type/exit_contraction` |
+| `add_motor()` | `fastlda.motor` 电机 | 定子、输出轴和安装孔分布直径参数 |
+| `add_wing(wing_mode="template")` | `fastlda.wing.template` | `span/root_chord/tip_chord`，以及 `sweepDeg/dihedralDeg/twistDeg/...` |
+| `add_wing(wing_mode="sections")` | `fastlda.wing.sections` | 2–12 个截面；`sid/stationSpan/chord/leOffset/twistDeg` |
+| `add_envelope()` | `fastlda.envelope` 载荷／电池／航电包络 | `size/cornerRadius/kind` |
+| `add_hub()` | `fastlda.hub` 桨毂 | `hubDiameter/hubHeight/clampCount` |
+| `add_frame_ring()` | `fastlda.frame_ring` 环形／网架 | `ringRadius/tubeRadius/nodes/layerCount` |
+| `add_canopy()` | `fastlda.canopy` 座舱罩片体 | `length/width/height/family` |
 
-## 5. 部件引用 API
+所有快捷方法仍返回统一 `Component`。更多模板使用：
 
-| API | 含义 |
+```python
+component = design.add_parametric(
+    "fastlda.envelope", "load", name="电池",
+    parent_id=body.id, position=(0, 0, 20),
+    params={"size": [160, 90, 45], "kind": "battery"},
+)
+```
+
+`add_parametric()` 会补齐目录中的默认值、检查类型与范围、拒绝未知参数；不静默夹紧。`geometry` 只保存 `templateId + generatorVersion`，参数唯一真相仍是 `Component.params`。
+
+### 翼型
+
+- `add_airfoil(name, upper, lower, license_name, source="selig")`：注册归一化上下表面，返回共享 `af_*` ID；两面均按前缘到后缘、x=0..1 排列。
+- `add_naca4("0012", points=41)`：用公开公式生成四位 NACA 翼型。
+- 旋翼与翼面的 `airfoil_id` 引用同一翼型表；不复制坐标到部件参数。
+- 翼面空引用使用放样器公开的内置 NACA 0012 回退；非空引用必须存在。
+
+## 3. 完整编辑操作
+
+| 分类 | API | 行为 |
+|---|---|---|
+| 通用创建 | `add_component(type, name=..., ...)` | 支持父级、位姿、参数、模板、角色、标签、notes、mount、mesh 和扩展字段 |
+| 模板创建 | `add_parametric(template_id, type, ...)` | 任意已注册模板，自动默认值与严格输入检查 |
+| 参数 | `set_param(id, name, value)` | 单参数修改，来源标为 `manual` |
+| 批量参数 | `set_params(id, values)` | 一个事务内修改多个参数，失败整组回滚 |
+| 位姿 | `set_frame(id, position=..., rotation_deg=..., scale=...)` | 长度 mm、角度 deg；缩放分量必须为正 |
+| 命名 | `rename_component(id, name)` | 非空名称，可撤销 |
+| 层级 | `reparent(id, parent_id)` | 更新父级与根顺序；拒绝自身／后代成环 |
+| 复制 | `clone_component(id, name=..., parent_id=..., include_children=True)` | 默认复制子树、保留原父级；新 ID 独立，原链接目标转手动 |
+| 安装 | `set_mount(id, mount)` | 支持锚点、free/anchored、容差和解绑标记 |
+| 删除 | `remove_component(id, cascade=False)` | 默认拒绝带子级删除；清理相关链接与关系 |
+| 全局量 | `set_global(name, value)` / `remove_global(name)` | 数值／字符串／布尔；仍被引用时拒绝删除 |
+| 关系 | `upsert_relation(kind, member_ids, rule=..., ...)` | `mirror/array/coaxial/tilt`，规则保存而非隐式复制部件 |
+| 关系删除 | `remove_relation(relation_id)` | 删除规则，相关规则参数来源转手动 |
+| 部件链接 | `link_params(source_id, source_param, target_id, target_param, expr=...)` | 参数同步与来源跟踪 |
+| 全局链接 | `link_global(key, target_id, target_param, expr=...)` | 全局变量驱动部件参数 |
+| 断链 | `remove_link(link_id)` | 当前目标值固化为 `manual` |
+
+`Component` 提供对应的 `set_param()`、`set_params()`、`set_frame()`、`rename()`、`reparent()`、`clone()`、`set_mount()`、`remove()` 转发方法，可链式调用。
+
+链接表达式只支持 `x/pi/e`、有限数值、括号、一元 `+/-`、四则 `+ - * /`，以及 `abs/sqrt/round/floor/ceil/min/max/clamp`。不使用 `eval`，不解析导入或属性调用；链接环和悬空引用会报错。
+
+## 4. 查询、事务与版本
+
+| API | 返回 / 规则 |
 |---|---|
-| `component.id` | 部件唯一 ID |
-| `component.name` | 部件名称 |
-| `component.type` | `body`、`wing`、`rot` 等类型 |
-| `component.params` | 部件参数字典 |
-| `component.frame` | 位置和旋转字典 |
-| `component.data` | 部件完整原始字段 |
-| `component.set_param(name, value)` | 修改当前部件参数，返回自身以便链式调用 |
-| `component.set_frame(position=None, rotation_deg=None)` | 修改当前部件位姿，返回自身 |
+| `design.components` / `iter(design)` | 全部 `Component`；`len(design)` 为部件数 |
+| `design.get(id)` | 按正式 ID 精确读取 |
+| `design.find(name=None, type=None, role=None)` | 名称片段、类型和翼面角色筛选 |
+| `design.find_one(...)` | 恰好一个，否则报错 |
+| `design.to_dict()` | 完整文档深拷贝 |
+| `design.summary()` | 名称、revision、总数和类型统计 |
+| `with design.transaction(): ...` | 多次修改只增加一个 revision；异常整组回滚；支持嵌套 |
+| `undo()` / `redo()` | 恢复设计内容，revision 单调增加 |
+| `can_undo` / `can_redo` | 历史是否可用 |
 
-## 6. 导出格式
+新空设计从 revision 1 开始；生成树编译产物保留编译器的初始 revision。项目包不保存 Python 撤销历史。
 
-| `format` | 文件建议 | 内容 | 典型用途 |
-|---|---|---|---|
-| `document-json` | `aircraft.json` | 完整 `fastlda.design/v1` 原始文档 | 备份、程序交换、精细分析 |
-| `tree-json` | `aircraft-tree.json` | `fastlda.design-tree/v1` 嵌套设计树 | 生成式模型数据集、层级分析 |
-| `components-csv` | `aircraft-components.csv` | 每个部件一行，参数与几何字段为 JSON 字符串 | Excel、pandas、批量参数统计 |
+## 5. 生成树、核心校验与训练数据
 
-CSV 列顺序：
+```python
+import json
 
-```text
-documentId, projectName, revision, id, type, role, name, parentId, order,
-position, rotationDeg, params, geometry, tags
+candidate = {
+    "schema": "fastlda.design-tree-gen/v1",
+    "roots": [{
+        "ref": "body", "type": "body",
+        "geometry": {"templateId": "fastlda.body"},
+        "params": {"length": 600, "width": 200, "height": 100},
+    }],
+}
+first = Design.from_generated_tree(candidate, seed="task-0001")
+second = Design.from_generated_text("```json\n" + json.dumps(candidate) + "\n```", seed="task-0001")
+assert first.to_dict() == second.to_dict()
 ```
 
-CSV 带 UTF-8 BOM，Excel 可直接打开；使用 pandas 时建议 `pd.read_csv(path, encoding="utf-8-sig")`。
+| API | 语义 |
+|---|---|
+| `Design.from_generated_tree(tree, seed=..., cli_path=None)` | 编译短引用生成树；正式 ID、版本和默认值由核心物化 |
+| `Design.from_generated_text(text, seed=..., cli_path=None)` | 接受原始 JSON、Markdown 围栏和说明文字 |
+| `design.validate(geometry=True, properties=None, cli_path=None)` | 只读运行核心／几何／验收检查，返回完整机器报告 |
+| `Design.list_templates()` | 模板 ID、合法类型、生成器版本和参数规格 |
+| `Design.template_parameters(template_id)` | 参数默认值、范围、枚举、单位与说明 |
+| `template_catalog()` | 随包分发的完整 schema、schemaHash 和模板版本快照 |
 
-## 7. 版本与撤销规则
+失败时 `DesignError` 带 `code`、`path` 和 `report`。例如未知参数返回 `PARAM_UNKNOWN` 与 `roots[0].params.unknownLength`；失败不会覆盖正式输出。
 
-- 新设计从 `revision = 1` 开始。
-- 普通修改每次增加 1 个版本。
-- 一个 `transaction()` 内无论修改多少次，只增加 1 个版本。
-- 撤销和重做也产生新的版本号，**版本号不会倒退**；恢复的是设计内容。
-- 项目包不包含撤销历史，历史只存在于当前 Python 对象中。
+`properties` 可传验收数组或 `{"acceptance":[...]}`。报告分别查看 `structureStatus`、`geometryStatus`、`requirementsStatus`；`skipped` 不表示需求已通过。
 
-## 8. 项目包兼容与安全
+## 6. 导入、保存与导出
 
-- `.fastlda` 使用 ZIP `store`（压缩方法 0），与 FastLDA 当前读取规范一致。
-- 保存时更新 `design.json`、`meta.json` 的版本与 SHA-256，并移除过期 `docHash`。
-- 已有项目中的 `ui.json`、`preview.png` 和其他资产会保留。
-- 使用临时文件加替换写入，避免中途失败留下半份项目。
-- API 不读取、不写入任何模型服务密钥。
+| API | 说明 |
+|---|---|
+| `Design.load(path)` | 读取 `.fastlda`、完整设计 JSON 或 `fastlda.design-tree/v1` |
+| `Design.from_tree(tree)` | 从嵌套字典恢复完整设计；检查重复 ID、层级矛盾、深度和节点上限 |
+| `design.design_tree()` | 生成带 `schemaVersion:1` 的严格嵌套树 |
+| `design.save(path=None)` | 原子保存；`.fastlda` 为 ZIP 项目包，其他扩展名写完整 JSON |
+| `design.export_data(path, "document-json")` | 完整正式文档 |
+| `design.export_data(path, "tree-json")` | 严格嵌套设计树 |
+| `design.export_data(path, "components-csv")` | UTF-8 BOM 参数表 |
 
-## 9. 测试
+项目包保存更新 `design.json`、`meta.json`、revision 与 SHA-256，保留已有 UI 和资产条目；不写入模型密钥。严格树包含参数、模板、关系、链接、全局量、资产和翼型，不是只有名称的摘要树。
 
-在 `python-api` 目录运行：
+## 7. 测试
 
 ```powershell
+cd python-api
 python -m unittest discover -s tests -v
 ```
 
-当前覆盖：真实应用项目包读取、项目包回写与哈希、机头旋翼、事务与撤销重做、三种导出、非法参数回滚。
+测试覆盖原项目包兼容、全部已注册模板的实际几何干跑、事务／撤销／重做、复制与层级、链接与危险表达式、NACA 与共享翼型、严格树回读、生成树确定性及失败报告。无 Node.js 的环境会明确跳过权威 CLI 集成用例，不把它伪装成通过。

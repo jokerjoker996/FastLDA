@@ -695,6 +695,8 @@ export interface AiTurnResult {
   model?: string
   mode?: 'tool_calls' | 'json_plan' | 'text_only'
   assistantText?: string
+  /** 已由主进程编译与干跑的生成树原文；界面仍需重新校验并由用户接受。 */
+  candidateText?: string
   /** 计划模式的正式对象；批准计划不会隐式批准后续工具动作。 */
   plan?: AiPlanProposal
   intent?: string

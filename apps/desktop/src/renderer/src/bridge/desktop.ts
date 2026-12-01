@@ -392,6 +392,8 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       const planField = plan ? { plan } : {}
       const assistantText = typeof response?.assistantText === 'string' ? response.assistantText.trim() : ''
       const status = typeof response?.status === 'string' ? response.status : ''
+      const candidateText = typeof response?.candidateText === 'string' ? response.candidateText : ''
+      if (candidateText) return { ok: true, candidateText, ...(assistantText ? { answer: assistantText } : {}), ...(aiRunId ? { aiRunId } : {}), ...planField }
       if (response?.ok === false) {
         if (assistantText && status !== 'invalid_plan') return { ok: true, answer: assistantText, ...(aiRunId ? { aiRunId } : {}), ...planField }
         const degraded = asRecord(response.degraded)

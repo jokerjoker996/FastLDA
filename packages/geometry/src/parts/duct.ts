@@ -28,6 +28,7 @@ export const DUCT_GENERATOR_VERSION = '1.0.0'
 export type DuctLipType = 'round' | 'sharp'
 
 export const ductSchema: ParamSchema = {
+  spinAxis: { type: 'vec3', mode: 'regenerate', default: [0, 0, 1], label: '涵道局部轴向', note: '与核心新建部件一致，固定局部 +Z；朝向由 frame.rotationDeg 设置' },
   innerDiameter: {
     type: 'length',
     mode: 'regenerate',

@@ -213,6 +213,8 @@ export interface PreviewSessionLike {
   affectedIds?: ComponentId[]
   warnings?: WarningLike[]
   diff?: { componentId: ComponentId; path: (string | number)[]; before: unknown; after: unknown }[]
+  /** 核心命令层生成的隔离文档，用于真实视口预览。 */
+  shadowDocument?: DocumentLike
 }
 
 export interface CommandBusPort {
@@ -288,6 +290,33 @@ export interface ParamCatalogPort {
 
 // ───────────────────────────── AI / 桌面桥端口 ─────────────────────────────
 
+export interface AiCandidateIssue {
+  code: string
+  severity: 'error' | 'warning'
+  path: string
+  message: string
+  repairHint?: string
+  refs?: Record<string, unknown>
+}
+
+/** 生成式设计候选的可见证据；不是“模型说成功”的自我声明。 */
+export interface AiCandidateReport {
+  sourceFormat: 'design-tree' | 'design-tree-gen'
+  sourceHash: string
+  schemaHash: string | null
+  contentHash?: string
+  componentCount: number
+  defaultsApplied: { path: string; value: unknown }[]
+  templateVersions: Record<string, string>
+  validation: {
+    structureStatus: 'pass' | 'failed'
+    geometryStatus: 'pass' | 'failed' | 'cancelled' | 'skipped'
+    requirementsStatus: 'pass' | 'failed' | 'skipped'
+  } | null
+  issues: AiCandidateIssue[]
+  checks: { check: string; status: 'pass' | 'failed' | 'skipped'; path: string; message: string }[]
+}
+
 export interface AiPreviewLike {
   previewId: string
   baseRevision: number
@@ -295,6 +324,10 @@ export interface AiPreviewLike {
   affectedIds: ComponentId[]
   commands: UiCommand[]
   diff?: PreviewSessionLike['diff']
+  /** 完整设计候选永不自动提交，即使当前处于自动模式。 */
+  candidate?: true
+  candidateReport?: AiCandidateReport
+  candidateDocument?: DocumentLike
 }
 
 export type CopilotMode = 'plan' | 'approval' | 'auto' | 'develop'
@@ -432,7 +465,7 @@ export interface AiPort {
     enabledTools?: string[]
     history?: { role: 'user' | 'assistant'; content: string }[]
     attachmentContext?: string
-  }): Promise<{ ok: true; preview?: AiPreviewLike; answer?: string; aiRunId?: string; plan?: AiPlanCard } | { ok: false; message: string; code?: string; hint?: string }>
+  }): Promise<{ ok: true; preview?: AiPreviewLike; answer?: string; candidateText?: string; aiRunId?: string; plan?: AiPlanCard } | { ok: false; message: string; code?: string; hint?: string }>
   getCapabilities?(): Promise<{ ok: true; capabilities: AiCapabilities } | { ok: false; message: string; code?: string }>
   testConnection?(): Promise<{ ok: boolean; message: string; latencyMs?: number; code?: string }>
   subscribe?(listener: (event: AiRunEvent) => void): () => void

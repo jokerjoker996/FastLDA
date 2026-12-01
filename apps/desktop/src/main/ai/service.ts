@@ -55,6 +55,8 @@ import type { PlanStore } from './harness/plans'
 export interface MainAiModuleOptions {
   /** `app.getPath('userData')` 的父级应用数据目录（**不读全局**，由调用方传入） */
   appDataDir: string
+  /** 桌面宿主的真实应用版本，不来自模型输入。 */
+  appVersion?: string
   /** 密钥后端：`createSafeStorageBackend()`（必须在 app ready 之后调用） */
   secretBackend: SecretBackendPort
   /** 统一命令系统入口（`CommandBus` 的 preview/applyPreview/rejectPreview） */
@@ -163,6 +165,7 @@ export async function createMainAiModule(options: MainAiModuleOptions): Promise<
     clock: ports.clock,
     ids: ports.ids,
     logger,
+    appVersion: options.appVersion ?? '0.0.0-development',
     webSearch: createWebSearch(options.fetchImpl ?? fetch),
     ...(options.ranges === undefined ? {} : { ranges: options.ranges }),
     ...(options.recentOperations === undefined ? {} : { recentOperations: options.recentOperations }),

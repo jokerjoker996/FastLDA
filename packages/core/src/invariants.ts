@@ -393,6 +393,8 @@ function checkWingInvariants(
     if (typeof override === 'string') referenced.push(override);
   }
   for (const airfoilId of referenced) {
+    // 空引用与 wing/geometry 的公开契约一致：使用内置 NACA 0012 兜底，而不是查一个不存在的空键。
+    if (airfoilId.trim().length === 0) continue;
     const airfoil = document.airfoils[airfoilId];
     if (airfoil === undefined) {
       out.push(

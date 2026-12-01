@@ -8,6 +8,8 @@
  *   它抛 `GeometryError`，其 `code` 取自同一枚举）。
  */
 
+import type { WingIssueCode } from '../wing/validate'
+
 export type IssueSeverity = 'error' | 'warning' | 'info'
 
 export type GeometryIssueCode =
@@ -61,6 +63,9 @@ export type GeometryIssueCode =
   | 'MIRROR_PLANE_UNSUPPORTED'
   | 'ARRAY_COUNT_INVALID'
   | 'RELATION_MEMBER_MISSING'
+  // 翼面专用校验码复用 wing/validate 的单一类型来源
+  | WingIssueCode
+  | 'W_WING_GEOMETRY'
 
 export interface GeometryIssue {
   code: GeometryIssueCode

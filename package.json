@@ -29,6 +29,7 @@
     "check:manifest": "node scripts/check-manifest.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:engines": "node scripts/check-node-engines.mjs",
+    "design": "node scripts/fastlda-design.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:fast": "node scripts/verify.mjs --no-tests"
   },

@@ -4,6 +4,7 @@ import { Btn } from './common'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { AiSettings } from './AiSettings'
 import { AgentCards } from './AgentCards'
+import { DesignCandidateCard } from './DesignCandidateCard'
 import type { AiActivity, CopilotAttachment, CopilotMode } from '../ports'
 
 const modes: { id: CopilotMode; label: string; title: string }[] = [
@@ -100,12 +101,13 @@ export function AiPanel(): ReactNode {
                 <div style={{ display: 'flex', gap: SPACE.sm, padding: SPACE.md, borderTop: '1px solid #ead8b5' }}><Btn label="允许一次" tone="accent" onClick={() => void store.resolveAiApproval(true)} /><Btn label="拒绝" tone="danger" onClick={() => void store.resolveAiApproval(false)} /></div>
               </section>
             ) : null}
-            {preview ? (
+            {preview?.candidate && preview.candidateReport ? <DesignCandidateCard report={preview.candidateReport} document={preview.candidateDocument} planMode={snap.ai.mode === 'plan'} onAccept={() => store.applyAiPreview()} onReject={() => store.rejectAiPreview()} /> : preview ? (
               <section aria-label="设计修改预览" style={{ border: `1px solid ${COLORS.ai}`, borderRadius: 9, overflow: 'hidden', background: '#fbf9ff' }}>
                 <div style={{ padding: SPACE.lg }}><div style={{ color: COLORS.ai, font: FONT.panelTitle }}>设计修改预览</div><div style={{ marginTop: SPACE.sm, font: FONT.body, lineHeight: 1.6 }}>{preview.summary || '修改方案已生成'}</div><div style={{ marginTop: SPACE.sm, color: COLORS.textDim, font: FONT.aux }}>{preview.commands.length} 条命令 · 基于 revision {preview.baseRevision} · {preview.diff?.length ?? 0} 处差异</div>{preview.commands.length ? <pre style={codeStyle}>{preview.commands.map((command, index) => `${index + 1}. ${command.type}`).join('\n')}</pre> : null}</div>
                 <div style={{ display: 'flex', gap: SPACE.sm, padding: SPACE.md, borderTop: `1px solid ${COLORS.border}` }}><Btn label="接受并应用" tone="accent" disabled={snap.ai.mode === 'plan'} onClick={() => store.applyAiPreview()} /><Btn label="拒绝" onClick={() => store.rejectAiPreview()} /></div>
               </section>
             ) : null}
+            {!preview?.candidate && snap.ai.candidateReport ? <DesignCandidateCard report={snap.ai.candidateReport} planMode={snap.ai.mode === 'plan'} onReject={() => store.dismissAiCandidateReport()} /> : null}
             {snap.ai.message || dropError ? <div role="status" style={{ padding: SPACE.md, borderRadius: 7, background: '#fff1f1', color: COLORS.error, font: FONT.body, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{dropError || snap.ai.message}</div> : null}
           </div>
 
@@ -114,6 +116,7 @@ export function AiPanel(): ReactNode {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.xs, marginTop: SPACE.sm }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
                 <Btn label="＋ 附件" subtle title="选择文件；也可以直接拖入面板" disabled={snap.ai.busy || !store.ports.ai?.importAttachments} onClick={() => void store.importAiAttachments()} />
+                <Btn label="解析并预览" subtle title="解析当前文本中的设计树，校验并预览真实几何；不会自动接受" disabled={snap.ai.busy || !snap.ai.prompt.trim()} onClick={() => store.previewGeneratedDesign()} />
                 <Btn label={snap.ai.includeDesign ? '设计 ✓' : '设计 ×'} subtle active={snap.ai.includeDesign} title="是否携带当前设计" onClick={() => store.setAiOptions({ includeDesign: !snap.ai.includeDesign })} />
                 <Btn label={snap.ai.webSearchEnabled ? '联网 ✓' : '联网'} subtle active={snap.ai.webSearchEnabled} onClick={() => store.setAiOptions({ webSearchEnabled: !snap.ai.webSearchEnabled })} />
               </div>

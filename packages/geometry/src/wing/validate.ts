@@ -123,10 +123,8 @@ export function validateWingParams(params: WingParams, options: WingValidationOp
     });
   }
 
-  // ③ 翼型引用（I12）
-  if (!params.airfoilId || String(params.airfoilId).trim() === '') {
-    push('E_AIRFOIL_MISSING', 'error', '翼面缺少默认翼型 airfoilId（01 I12）', { param: 'airfoilId' });
-  } else if (options.airfoils) {
+  // ③ 翼型引用（I12）：空引用由 buildWingSurface 明确回退到内置 NACA 0012；非空才查资产表。
+  if (params.airfoilId && String(params.airfoilId).trim() !== '' && options.airfoils) {
     checkAirfoilReference(params.airfoilId, options.airfoils, push, 'airfoilId');
   }
 

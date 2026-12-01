@@ -14,6 +14,7 @@
     "apps/desktop/src/**/*.ts",
     "apps/desktop/src/**/*.tsx",
     "tests/**/*.ts",
+    "tools/**/*.ts",
     "electron.vite.config.ts",
     "vitest.config.ts",
     "apps/desktop/electron.vite.config.ts"

@@ -12,7 +12,7 @@
  */
 
 import type { ParamSchema } from '../shared/params.js'
-import { readInt, readNumber, readString } from '../shared/params.js'
+import { readInt, readNumber, readString, readVec3 } from '../shared/params.js'
 import type { PartBuildContext, PartBuildResult, PartDefinition } from '../parts/definition.js'
 import { requiredAnchorsFor } from '../parts/mounts.js'
 import { rotorAnchors } from '../parts/mounts.js'
@@ -32,7 +32,12 @@ export const ROTOR_GENERATOR_VERSION = '1.0.0'
  * `pitch`/`hubDiameter`/`hubHeight`/`bladeShape`/`discThickness` 是本包**扩展键**，
  * 已在 `note` 里标注，等 01 登记（02 §5.6"凡 01 表未列而几何侧确实需要的键，标注扩展键"）。
  */
+const rotorAxisSchema: ParamSchema = {
+  spinAxis: { type: 'vec3', mode: 'regenerate', default: [0, 0, 1], label: '局部转轴', note: '参数化旋翼固定为局部 +Z；整机朝向通过 frame.rotationDeg 设置' },
+}
+
 export const rotorPropSchema: ParamSchema = {
+  ...rotorAxisSchema,
   diameter: {
     type: 'length',
     mode: 'regenerate',
@@ -129,6 +134,7 @@ export const rotorPropSchema: ParamSchema = {
 }
 
 export const rotorDiskSchema: ParamSchema = {
+  ...rotorAxisSchema,
   diameter: {
     type: 'length',
     mode: 'regenerate',
@@ -183,7 +189,15 @@ function asDisplay(value: string): RotorDisplay {
   return value === 'blades' ? 'blades' : 'disk'
 }
 
+function assertRotorAxis(ctx: PartBuildContext): void {
+  const axis = readVec3(ctx.params, 'spinAxis', [0, 0, 1])
+  if (axis[0] !== 0 || axis[1] !== 0 || axis[2] !== 1) {
+    throw new GeometryError('E_INVALID_PARAM', '参数化旋翼的局部 spinAxis 固定为 [0,0,1]；整机朝向请使用 frame.rotationDeg', [], 'params/spinAxis')
+  }
+}
+
 export function buildRotorProp(ctx: PartBuildContext): PartBuildResult {
+  assertRotorAxis(ctx)
   const diameterMm = Math.max(readNumber(ctx.params, 'diameter', 800), EPS_LENGTH_MM)
   const hubDiameterMm = Math.max(readNumber(ctx.params, 'hubDiameter', 60), EPS_LENGTH_MM)
   const hubHeightMm = Math.max(readNumber(ctx.params, 'hubHeight', 40), EPS_LENGTH_MM)
@@ -249,6 +263,7 @@ export function buildRotorProp(ctx: PartBuildContext): PartBuildResult {
 }
 
 export function buildRotorDisk(ctx: PartBuildContext): PartBuildResult {
+  assertRotorAxis(ctx)
   const diameterMm = Math.max(readNumber(ctx.params, 'diameter', 800), EPS_LENGTH_MM)
   const discThicknessMm = Math.max(readNumber(ctx.params, 'discThickness', 8), EPS_LENGTH_MM)
   const hubDiameterMm = Math.max(readNumber(ctx.params, 'hubDiameter', 60), EPS_LENGTH_MM)

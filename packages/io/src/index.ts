@@ -138,6 +138,35 @@ export {
   normalizeDesignImportText,
   type NormalizedDesignImport
 } from './design/tree-import'
+export {
+  LlmDesignParseError,
+  parseLlmDesignText,
+  tryParseLlmDesignText,
+  type LlmDesignMode,
+  type LlmDesignParseOptions,
+  type LlmDesignParseResult
+} from './design/llm-text'
+export {
+  DESIGN_TREE_COMPILER_VERSION,
+  compileDesignTreeGen,
+  type DesignCompileDefault,
+  type DesignCompileIssue,
+  type DesignTreeCompileResult
+} from './design/tree-gen-compiler'
+export {
+  createDesignTreeGenSchema,
+  type GeneratedDesignTreeSchema
+} from './design/tree-gen-schema'
+export {
+  validateDesignCandidate,
+  type CandidateCheckResult,
+  type CandidateCheckStatus,
+  type CandidateIssue,
+  type CandidateMeasurement,
+  type CandidateValidationMode,
+  type DesignCandidateValidationOptions,
+  type DesignCandidateValidationResult
+} from './design/candidate-validation'
 
 // ── 交换格式 ──
 export {

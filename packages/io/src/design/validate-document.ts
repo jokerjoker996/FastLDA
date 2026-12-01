@@ -447,7 +447,8 @@ export function validateDesignDocument(
       )
     }
     const sections = params['sections']
-    if (Array.isArray(sections)) {
+    // stationSpan 是翼面截面字段；机身的 sections 使用 station + customLoop，不能混用结构规则。
+    if (component['type'] === 'wing' && Array.isArray(sections)) {
       let lastStation = -Infinity
       for (const [index, section] of sections.entries()) {
         if (!isRecord(section)) {

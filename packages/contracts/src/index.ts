@@ -226,3 +226,15 @@ export {
   isFiniteNumber,
   nearlyEqual
 } from './common.js';
+
+// ───────────── LLM 生成树（短引用，不替代正式设计文档） ─────────────
+export {
+  DESIGN_TREE_GEN_SCHEMA,
+  DESIGN_TREE_GEN_SCHEMA_VERSION
+} from './design-tree-gen.js';
+export type {
+  DesignTreeCompileContext,
+  DesignTreeGenFrame,
+  DesignTreeGenInput,
+  DesignTreeGenNode
+} from './design-tree-gen.js';

@@ -201,10 +201,8 @@ describe('截面参数校验', () => {
 })
 
 describe('翼型引用校验（I12）', () => {
-  it('缺少 airfoilId → E_AIRFOIL_MISSING', () => {
-    expect(validateWingParams(template({ airfoilId: '' })).some((issue) => issue.code === 'E_AIRFOIL_MISSING')).toBe(
-      true,
-    )
+  it('空 airfoilId → 明确使用放样器的 NACA 0012 兜底，不查空资产键', () => {
+    expect(validateWingParams(template({ airfoilId: '' })).filter((issue) => issue.severity === 'error')).toEqual([])
   })
 
   it('引用不存在 → E_AIRFOIL_MISSING', () => {

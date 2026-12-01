@@ -1,4 +1,4 @@
-import { dialog } from 'electron'
+import { app, dialog } from 'electron'
 import { toAiErrorPayload } from '@fastlda/ai'
 import type {
   CommandGatewayPort,
@@ -111,6 +111,7 @@ export const mainModule: MainModule = {
     }
     const module = await createMainAiModule({
       appDataDir: ctx.paths.userData,
+      appVersion: app.getVersion(),
       secretBackend: createSafeStorageBackend(),
       gateway: createDeferredGateway(),
       lookup: createSnapshotLookup(state),

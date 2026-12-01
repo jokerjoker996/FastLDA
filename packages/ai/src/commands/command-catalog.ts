@@ -20,6 +20,7 @@ import type { ToolPermission } from '../types'
  */
 export const COMMAND_KEYS_V1 = [
   'doc.init_from_template',
+  'doc.import_candidate',
   'component.create',
   'component.delete',
   'component.reparent',
@@ -121,6 +122,18 @@ const SPECS: CommandSpecSummary[] = [
     aiDefaultAllowed: false,
     permission: 'W3',
     summary: '初始化整机模板（AI 默认不触发）',
+  },
+  {
+    type: 'doc.import_candidate',
+    requires: ['candidate', 'sourceFormat', 'contentHash', 'schemaHash'],
+    componentRefs: [],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: [],
+    aiDefaultAllowed: false,
+    permission: 'W3',
+    summary: '从严格树或编译后 LLM 候选创建新设计（AI 默认禁止，需用户确认预览）',
   },
   {
     type: 'component.create',

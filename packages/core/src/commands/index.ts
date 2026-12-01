@@ -9,6 +9,7 @@
 import type { CommandSpec } from './spec.js';
 import { FastLDAError } from '@fastlda/contracts';
 import { docInitFromTemplate } from './doc.js';
+import { candidateImport } from './candidate.js';
 import {
   componentClone,
   componentCreate,
@@ -54,6 +55,7 @@ function collect(...specs: LooseSpec[]): Map<string, LooseSpec> {
 /** 全部命令（注册顺序 = 文档顺序，便于阅读，不构成执行顺序）。 */
 export const COMMAND_SPECS: readonly LooseSpec[] = Object.freeze([
   docInitFromTemplate,
+  candidateImport,
   componentCreate,
   componentDelete,
   componentReparent,

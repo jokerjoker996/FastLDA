@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@fastlda/geometry": "workspace:*",
-    "@fastlda/aero": "workspace:*"
+    "@fastlda/aero": "workspace:*",
+    "@fastlda/io": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.1.0",

@@ -62,7 +62,7 @@ export function Viewport(): ReactNode {
   const [hoverGizmo, setHoverGizmo] = useState<AxisId | null>(null)
   const [hudPoint, setHudPoint] = useState<{ x: number; y: number } | null>(null)
 
-  const doc = snap.candidate ?? snap.document
+  const doc = store.activeDoc(snap)
   const scene = useMemo(
     () => buildScene(doc, { hiddenIds: snap.hiddenIds, isolatedIds: snap.isolatedIds, lod: snap.drag ? 'preview' : 'final' }),
     [doc, snap.hiddenIds, snap.isolatedIds, snap.drag],

@@ -18,6 +18,7 @@ import type {
   AiAgentState,
   AiApprovalRequest,
   AiCapabilities,
+  AiCandidateReport,
   AiPreviewLike,
   AiRunEvent,
   AiCheckpointSummary,
@@ -46,6 +47,15 @@ import { reduceAgentEvent } from './agent-state'
 import type { AxisId, GizmoMode, GizmoSpace } from '../interaction/transform'
 import { bottomFromResult, clampBottomLine, messageForError, summarizeChecks, type BottomMessage } from '../commands/messages'
 import { ancestorIds } from '../tree/deriveTree'
+import {
+  compileDesignTreeGen,
+  designTreeToDocument,
+  LlmDesignParseError,
+  parseLlmDesignText,
+  sha256Digest,
+  validateDesignCandidate,
+  type FastLDADocument,
+} from '@fastlda/io'
 
 export interface ViewFlags {
   wireframe: boolean
@@ -83,6 +93,8 @@ export interface AiState {
   busy: boolean
   prompt: string
   preview: AiPreviewLike | null
+  /** 最近一次生成树候选报告；失败也保留，供逐项修复。 */
+  candidateReport: AiCandidateReport | null
   currentPlan: AiPlanCard | null
   message: string | null
   messages: AiChatMessage[]
@@ -211,7 +223,7 @@ export class EditorStore {
       drag: null,
       checks: null,
       ai: {
-        busy: false, prompt: '', preview: null, currentPlan: null, message: null, messages: [],
+        busy: false, prompt: '', preview: null, candidateReport: null, currentPlan: null, message: null, messages: [],
         webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
         mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`,
         currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], checkpoints: [], mcpServers: [], agents: [],
@@ -248,10 +260,10 @@ export class EditorStore {
     for (const listener of this.listeners) listener()
   }
 
-  /** 视口与面板都读这个：拖动中返回候选文档（01 决策 D13）。 */
+  /** 视口与面板同源：拖动手势优先，其次是已验证的隔离 AI 候选。 */
   activeDoc = (doc?: EditorSnapshot): DocumentLike => {
     const s = doc ?? this.snap
-    return s.candidate ?? s.document
+    return s.candidate ?? s.ai.preview?.candidateDocument ?? s.document
   }
 
   private onDocumentChanged(): void {
@@ -782,7 +794,7 @@ export class EditorStore {
       ...this.snap.ai, sessionId: session.id, mode: session.mode, reasoningEffort: session.reasoningEffort,
       autoApply: session.mode === 'auto' || session.mode === 'develop', messages: session.messages,
       activities: session.activities, attachments: session.attachments, busy: false, currentRunId: null, streamingText: null,
-      pendingApproval: null, preview: null, currentPlan: null, message: null, agents: [],
+      pendingApproval: null, preview: null, candidateReport: null, currentPlan: null, message: null, agents: [],
     } })
   }
 
@@ -1077,6 +1089,113 @@ export class EditorStore {
     this.persistAiSession()
   }
 
+  /** 从当前文本生成隔离候选；解析、编译、干跑任何一步失败都不会碰正式文档。 */
+  previewGeneratedDesign(text = this.snap.ai.prompt): void {
+    if (this.snap.ai.busy) return
+    if (!text.trim()) {
+      this.set({ ai: { ...this.snap.ai, message: '请先粘贴生成树或严格设计树 JSON。' } })
+      return
+    }
+    if (Object.keys(this.snap.document.components).length > 0) {
+      this.set({ ai: { ...this.snap.ai, message: '完整设计候选只能在空文档中创建。当前项目不会被覆盖；请先新建空项目。' } })
+      return
+    }
+    const bus = this.ports.bus
+    if (!bus.preview) {
+      this.set({ ai: { ...this.snap.ai, message: '当前命令层不支持隔离候选预览。' } })
+      return
+    }
+    try {
+      const parsed = parseLlmDesignText(text)
+      if (parsed.schema === 'fastlda.design/v1') throw new Error('E_SCHEMA: 此入口接收生成树或严格设计树；完整文档请使用“打开项目”')
+      const sourceFormat = parsed.schema === 'fastlda.design-tree-gen/v1' ? 'design-tree-gen' : 'design-tree'
+      let document: FastLDADocument
+      let schemaHash: string
+      let defaultsApplied: AiCandidateReport['defaultsApplied'] = []
+      let templateVersions: Record<string, string> = {}
+      let acceptance: unknown[] = []
+      let idMap: Record<string, string> = {}
+      if (sourceFormat === 'design-tree-gen') {
+        const compiled = compileDesignTreeGen(parsed.value, {
+          seed: this.snap.ai.sessionId,
+          appVersion: this.ports.desktop?.appInfo?.().version ?? '1.0.0',
+          createdAtMs: 0,
+          baseRevision: this.snap.revision,
+          sourceHash: parsed.sourceHash,
+        })
+        schemaHash = compiled.schemaHash
+        defaultsApplied = compiled.defaultsApplied
+        templateVersions = compiled.templateVersions
+        if (!compiled.ok || !compiled.document) {
+          const candidateReport: AiCandidateReport = {
+            sourceFormat, sourceHash: parsed.sourceHash, schemaHash, componentCount: compiled.componentCount,
+            defaultsApplied, templateVersions, validation: null, issues: compiled.issues, checks: [],
+          }
+          this.set({ ai: { ...this.snap.ai, candidateReport, message: `候选编译未通过：${compiled.issues.filter(issue => issue.severity === 'error').length} 项错误；请按路径修复。` } })
+          return
+        }
+        document = compiled.document
+        acceptance = compiled.acceptance
+        idMap = compiled.idMap
+      } else {
+        document = designTreeToDocument(parsed.value)
+        schemaHash = sha256Digest('fastlda.design-tree/v1')
+        for (const component of Object.values(document.components)) {
+          if (component.geometry) templateVersions[component.geometry.templateId] = component.geometry.generatorVersion
+        }
+      }
+      const validation = validateDesignCandidate(document, { acceptance, idMap, validationMode: 'strict' })
+      const candidateReport: AiCandidateReport = {
+        sourceFormat, sourceHash: parsed.sourceHash, schemaHash, contentHash: validation.contentHash,
+        componentCount: validation.componentCount, defaultsApplied, templateVersions,
+        validation: {
+          structureStatus: validation.structureStatus, geometryStatus: validation.geometryStatus,
+          requirementsStatus: validation.requirementsStatus,
+        },
+        issues: validation.issues,
+        checks: validation.checks.map(check => ({ check: check.check, status: check.status, path: check.path, message: check.message })),
+      }
+      if (!validation.ok) {
+        this.set({ ai: { ...this.snap.ai, candidateReport, message: '候选未通过结构、几何或需求检查，尚未创建可提交的预览。' } })
+        return
+      }
+      if (this.snap.ai.preview) bus.rejectPreview?.(this.snap.ai.preview.previewId)
+      const command: UiCommand = {
+        type: 'doc.import_candidate',
+        payload: {
+          candidate: document as unknown as Record<string, unknown>, sourceFormat,
+          contentHash: validation.contentHash, schemaHash,
+        },
+      }
+      const session = bus.preview([command], { source: 'import', baseRevision: this.snap.revision, label: '创建 LLM 设计候选' })
+      if ('ok' in session) {
+        this.set({ ai: { ...this.snap.ai, candidateReport, message: session.error?.message ?? '候选未通过核心预览校验。' } })
+        return
+      }
+      this.set({ ai: { ...this.snap.ai, candidateReport, preview: {
+        previewId: session.id, baseRevision: session.baseRevision,
+        summary: `已生成 ${validation.componentCount} 个部件；几何干跑通过，等待你明确确认。`,
+        affectedIds: [...(session.affectedIds ?? [])], commands: [command], candidate: true, candidateReport,
+        candidateDocument: session.shadowDocument ?? document as unknown as DocumentLike,
+        ...(session.diff ? { diff: session.diff } : {}),
+      }, message: null } })
+    } catch (error) {
+      const parseError = error instanceof LlmDesignParseError ? error : null
+      const message = error instanceof Error ? error.message : String(error)
+      const code = parseError?.code ?? message.match(/^[A-Z][A-Z0-9_]+/)?.[0] ?? 'E_CANDIDATE'
+      const candidateReport: AiCandidateReport = {
+        sourceFormat: 'design-tree-gen', sourceHash: sha256Digest(text), schemaHash: null, componentCount: 0,
+        defaultsApplied: [], templateVersions: {}, validation: null, checks: [],
+        issues: [{ code, severity: 'error', path: parseError?.path ?? '$', message, repairHint: '保留原始文本，按行列和 JSON 路径修复后重新解析。' }],
+      }
+      this.set({ ai: { ...this.snap.ai, candidateReport, message: '候选解析失败，正式设计未修改。' } })
+    }
+  }
+
+  dismissAiCandidateReport(): void {
+    this.set({ ai: { ...this.snap.ai, candidateReport: null, message: null } })
+  }
+
   previewAiAttachment(id: string): void {
     const attachment = this.snap.ai.attachments.find(item => item.id === id)
     const bus = this.ports.bus
@@ -1090,6 +1209,7 @@ export class EditorStore {
     this.set({ ai: { ...this.snap.ai, preview: {
       previewId: session.id, baseRevision: session.baseRevision, summary: attachment.actionLabel ?? attachment.title,
       affectedIds: [...(session.affectedIds ?? [])], commands: attachment.commands,
+      ...(session.shadowDocument ? { candidateDocument: session.shadowDocument } : {}),
       ...(session.diff ? { diff: session.diff } : {}),
     }, message: null } })
   }
@@ -1120,7 +1240,7 @@ export class EditorStore {
     const preview = this.snap.ai.preview
     if (preview) this.ports.bus.rejectPreview?.(preview.previewId)
     this.set({ ai: {
-      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], preview: null, currentPlan: null, pendingApproval: null,
+      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], preview: null, candidateReport: null, currentPlan: null, pendingApproval: null,
       busy: false, currentRunId: null, streamingText: null, message: null, sessionId: `session_${(this.ports.now ?? Date.now)()}`,
     } })
   }
@@ -1197,7 +1317,7 @@ export class EditorStore {
     const previousPreview = this.snap.ai.preview
     if (previousPreview) this.ports.bus.rejectPreview?.(previousPreview.previewId)
     this.appendAiMessage('user', prompt)
-    this.set({ ai: { ...this.snap.ai, busy: true, prompt: '', preview: null, currentPlan: null, streamingText: null, message: null, pendingApproval: null, activities: [] } })
+    this.set({ ai: { ...this.snap.ai, busy: true, prompt: '', preview: null, candidateReport: null, currentPlan: null, streamingText: null, message: null, pendingApproval: null, activities: [] } })
     try {
       const result = await ai.requestDesign({
         prompt, selection: this.snap.selection, revision: this.snap.revision,
@@ -1210,6 +1330,12 @@ export class EditorStore {
         const diagnostic = `${result.message}${result.code ? `\n错误码：${result.code}` : ''}${result.hint ? `\n诊断键：${result.hint}` : ''}`
         this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, pendingApproval: null, message: diagnostic } })
         this.appendAiMessage('assistant', diagnostic)
+        return
+      }
+      if (result.candidateText) {
+        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, currentPlan: result.plan ?? null, message: null } })
+        if (result.answer) this.appendAiMessage('assistant', result.answer)
+        this.previewGeneratedDesign(result.candidateText)
         return
       }
       if (result.answer) {
@@ -1239,6 +1365,10 @@ export class EditorStore {
     const bus = this.ports.bus
     const preview = this.snap.ai.preview
     if (!preview) return
+    if (automatic && preview.candidate) {
+      this.set({ ai: { ...this.snap.ai, message: '完整设计候选必须由你明确确认；自动模式不会自行接受。' } })
+      return
+    }
     if (this.snap.ai.mode === 'plan') {
       this.set({ ai: { ...this.snap.ai, message: '计划模式不会提交修改；请先切换到审批或自动模式。' } })
       return
@@ -1249,7 +1379,7 @@ export class EditorStore {
       return
     }
     const result = bus.applyPreview(preview.previewId, preview.baseRevision)
-    this.set({ ai: { ...this.snap.ai, preview: null } })
+    this.set({ ai: { ...this.snap.ai, preview: null, candidateReport: preview.candidate ? null : this.snap.ai.candidateReport } })
     this.applyResult(result, automatic ? 'Copilot 自动执行' : '应用 AI 预览')
     this.appendAiMessage('assistant', result.ok ? automatic ? '修改已自动应用，可撤销。' : '修改已应用。' : result.error?.message ?? '修改未能应用。')
   }
@@ -1258,8 +1388,8 @@ export class EditorStore {
     const bus = this.ports.bus
     const preview = this.snap.ai.preview
     if (preview && bus.rejectPreview) bus.rejectPreview(preview.previewId)
-    this.set({ ai: { ...this.snap.ai, preview: null, message: null } })
-    this.appendAiMessage('assistant', '已取消这次修改。')
+    this.set({ ai: { ...this.snap.ai, preview: null, candidateReport: preview?.candidate ? null : this.snap.ai.candidateReport, message: null } })
+    this.appendAiMessage('assistant', preview?.candidate ? '已拒绝设计候选，正式设计未修改。' : '已取消这次修改。')
   }
 
   // ───────────────────────────── ui.json 会话（可丢） ─────────────────────────────

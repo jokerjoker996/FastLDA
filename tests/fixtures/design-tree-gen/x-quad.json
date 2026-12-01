@@ -1,0 +1,55 @@
+{
+  "schema": "fastlda.design-tree-gen/v1",
+  "name": "X 型四旋翼黄金样例",
+  "roots": [
+    {
+      "ref": "body",
+      "type": "body",
+      "name": "机身",
+      "geometry": { "templateId": "fastlda.body" },
+      "params": { "length": 300, "width": 140, "height": 80 },
+      "frame": { "position": [0, 0, 50], "rotationDeg": [0, 0, 0] },
+      "children": [
+        {
+          "ref": "arm_fr", "type": "arm", "name": "前右机臂",
+          "geometry": { "templateId": "fastlda.arm" },
+          "params": { "root": [0, 0, 0], "tip": [325, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+          "frame": { "position": [0, 0, 0], "rotationDeg": [0, 0, 45] },
+          "children": [{ "ref": "rotor_fr", "type": "rot", "name": "前右旋翼", "geometry": { "templateId": "fastlda.rot.prop" }, "params": { "diameter": 300, "bladeCount": 2, "spinDir": "ccw", "display": "blades" }, "frame": { "position": [345, 0, 30], "rotationDeg": [0, 0, 0] }, "children": [] }]
+        },
+        {
+          "ref": "arm_fl", "type": "arm", "name": "前左机臂",
+          "geometry": { "templateId": "fastlda.arm" },
+          "params": { "root": [0, 0, 0], "tip": [325, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+          "frame": { "position": [0, 0, 0], "rotationDeg": [0, 0, -45] },
+          "children": [{ "ref": "rotor_fl", "type": "rot", "name": "前左旋翼", "geometry": { "templateId": "fastlda.rot.prop" }, "params": { "diameter": 300, "bladeCount": 2, "spinDir": "cw", "display": "blades" }, "frame": { "position": [345, 0, 30], "rotationDeg": [0, 0, 0] }, "children": [] }]
+        },
+        {
+          "ref": "arm_rr", "type": "arm", "name": "后右机臂",
+          "geometry": { "templateId": "fastlda.arm" },
+          "params": { "root": [0, 0, 0], "tip": [325, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+          "frame": { "position": [0, 0, 0], "rotationDeg": [0, 0, 135] },
+          "children": [{ "ref": "rotor_rr", "type": "rot", "name": "后右旋翼", "geometry": { "templateId": "fastlda.rot.prop" }, "params": { "diameter": 300, "bladeCount": 2, "spinDir": "cw", "display": "blades" }, "frame": { "position": [345, 0, 30], "rotationDeg": [0, 0, 0] }, "children": [] }]
+        },
+        {
+          "ref": "arm_rl", "type": "arm", "name": "后左机臂",
+          "geometry": { "templateId": "fastlda.arm" },
+          "params": { "root": [0, 0, 0], "tip": [325, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+          "frame": { "position": [0, 0, 0], "rotationDeg": [0, 0, -135] },
+          "children": [{ "ref": "rotor_rl", "type": "rot", "name": "后左旋翼", "geometry": { "templateId": "fastlda.rot.prop" }, "params": { "diameter": 300, "bladeCount": 2, "spinDir": "ccw", "display": "blades" }, "frame": { "position": [345, 0, 30], "rotationDeg": [0, 0, 0] }, "children": [] }]
+        }
+      ]
+    }
+  ],
+  "relations": [],
+  "links": [],
+  "globals": {},
+  "acceptance": [
+    { "check": "component_count", "type": "body", "equals": 1 },
+    { "check": "component_count", "type": "arm", "equals": 4 },
+    { "check": "component_count", "type": "rot", "equals": 4 },
+    { "check": "rotor_clearance", "minGap": 50 },
+    { "check": "symmetry", "ref": "rotor_fr", "otherRef": "rotor_fl", "plane": "xz" },
+    { "check": "symmetry", "ref": "rotor_rr", "otherRef": "rotor_rl", "plane": "xz" }
+  ]
+}

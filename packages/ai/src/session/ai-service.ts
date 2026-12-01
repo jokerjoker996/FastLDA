@@ -14,6 +14,7 @@
  */
 
 import { AiError, asAiError, transportErrorHint } from '../errors';
+import { generateDesignTree } from '../design/generate-design-tree';
 import { normalizeHarnessMode, normalizeHistory } from '../harness/types';
 import type { HarnessEventSink, HarnessEventType, HarnessRunEvent, HarnessRunOptions, HarnessToolContext } from '../harness/types';
 import { redactText } from '../redact/redactor';
@@ -167,6 +168,8 @@ export interface AiServiceOptions {
   ranges?: ParamRangePort
   recentOperations?: () => RecentOperation[]
   webSearch?: WebSearchPort
+  /** 由桌面宿主注入；生成树原文不能自行指定应用版本。 */
+  appVersion?: string
   /** 渲染进程持有命令总线时，只返回已校验命令，由调用方创建真正的内核预览。 */
   deferPreview?: boolean
   /** Harness 状态事件；不包含密钥，宿主负责跨进程转发。 */
@@ -703,6 +706,27 @@ export function createAiService(options: AiServiceOptions): AiService {
           return chat({ ...overrides, onToken: undefined })
         }
         throw error
+      }
+    }
+
+    if (context.components.length === 0 && !conversation && toolContext.mode !== 'plan') {
+      const generated = await generateDesignTree({
+        chat: request => chat({ ...request, onToken: undefined }),
+        messages,
+        sessionId: toolContext.sessionId,
+        appVersion: options.appVersion ?? '0.0.0-development',
+        baseRevision: context.revision,
+        repairAttempts: policy.repairAttempts,
+      })
+      return {
+        ok: generated.ok,
+        status: generated.ok ? 'ok' : 'invalid_plan',
+        aiRunId, providerId: profile.id, model: profile.model, mode: 'json_plan',
+        candidateText: generated.candidateText,
+        assistantText: generated.ok ? `设计候选已通过本地结构与几何干跑${generated.repairAttemptsUsed ? `（经过 ${generated.repairAttemptsUsed} 次修复）` : ''}；请检查视口与报告后确认。` : '生成树修复后仍未通过本地检查，未创建可提交预览。',
+        issues: generated.issues,
+        repairAttemptsUsed: generated.repairAttemptsUsed,
+        ...(generated.ok ? {} : { degraded: { code: 'AI_E_PLAN_INVALID', message: '生成树未通过本地检查', hint: 'ai.turn.planInvalid' } }),
       }
     }
 

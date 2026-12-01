@@ -1,0 +1,1459 @@
+{
+  "schema": {
+    "$defs": {
+      "node": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.arm"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "diameter": {
+                      "default": 25,
+                      "description": "截面直径；section='round' 时生效",
+                      "maximum": 200,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "height": {
+                      "default": 20,
+                      "description": "截面高（扩展键）；section='rect'/'airfoil' 时生效；airfoil 下为厚度",
+                      "maximum": 400,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "root": {
+                      "default": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "description": "根端位置；父级坐标系中的根端位置，mm；几何只用 tip−root 的相对量",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    },
+                    "section": {
+                      "default": "round",
+                      "description": "截面形状",
+                      "enum": [
+                        "round",
+                        "rect",
+                        "airfoil"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "taper": {
+                      "default": 0.8,
+                      "description": "锥度（末端/根端）",
+                      "maximum": 1,
+                      "minimum": 0.1,
+                      "multipleOf": 0.05,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "tip": {
+                      "default": [
+                        400,
+                        0,
+                        0
+                      ],
+                      "description": "末端位置；父级坐标系中的末端位置，mm",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    },
+                    "width": {
+                      "default": 40,
+                      "description": "截面宽（扩展键）；section='rect'/'airfoil' 时生效；airfoil 下为弦长",
+                      "maximum": 400,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "arm"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.body"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height": {
+                      "default": 120,
+                      "description": "机身高度",
+                      "maximum": 2000,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "length": {
+                      "default": 700,
+                      "description": "机身长度",
+                      "maximum": 6000,
+                      "minimum": 50,
+                      "multipleOf": 10,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "noseCap": {
+                      "default": "point",
+                      "description": "机头封盖（扩展键）",
+                      "enum": [
+                        "flat",
+                        "point"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "sections": {
+                      "default": [
+                        {
+                          "family": "ellipse",
+                          "height": 120,
+                          "station": 0,
+                          "width": 120
+                        },
+                        {
+                          "family": "ellipse",
+                          "height": 210,
+                          "station": 0.22,
+                          "width": 220
+                        },
+                        {
+                          "cornerRadius": 45,
+                          "family": "roundedRect",
+                          "height": 200,
+                          "station": 0.52,
+                          "width": 200
+                        },
+                        {
+                          "cornerRadius": 30,
+                          "family": "roundedRect",
+                          "height": 150,
+                          "station": 0.8,
+                          "width": 130
+                        },
+                        {
+                          "family": "ellipse",
+                          "height": 90,
+                          "station": 1,
+                          "width": 70
+                        }
+                      ],
+                      "description": "机身截面；station 为 0..1 归一化站位且必须严格递增；width/height 为 mm",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cornerRadius": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "customLoop": {
+                            "items": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
+                              "type": "array"
+                            },
+                            "maxItems": 128,
+                            "minItems": 3,
+                            "type": "array"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "height": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          "station": {
+                            "maximum": 1,
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "width": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array",
+                      "unit": "-"
+                    },
+                    "shape": {
+                      "default": "ellipsoid",
+                      "description": "机身外形",
+                      "enum": [
+                        "ellipsoid",
+                        "sections",
+                        "custom"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "tailCap": {
+                      "default": "point",
+                      "description": "机尾封盖（扩展键）",
+                      "enum": [
+                        "flat",
+                        "point"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "width": {
+                      "default": 120,
+                      "description": "机身宽度",
+                      "maximum": 2000,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "body"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.canopy"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "family": {
+                      "default": "bubble",
+                      "description": "外形族（扩展键）",
+                      "enum": [
+                        "ellipse",
+                        "bubble"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "height": {
+                      "default": 90,
+                      "description": "高度（扩展键）",
+                      "maximum": 1000,
+                      "minimum": 5,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "length": {
+                      "default": 260,
+                      "description": "长度（扩展键）",
+                      "maximum": 2000,
+                      "minimum": 20,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "width": {
+                      "default": 160,
+                      "description": "宽度（扩展键）",
+                      "maximum": 1500,
+                      "minimum": 10,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "misc"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.duct"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "exitContraction": {
+                      "default": 0,
+                      "description": "出口收缩比例（扩展键）；0 = 直筒；>0 时出口内径 = innerDiameter×(1−该值)，并输出 DUCT_PROFILE_TAPERED",
+                      "maximum": 0.5,
+                      "minimum": 0,
+                      "multipleOf": 0.01,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "height": {
+                      "default": 120,
+                      "description": "涵道高度",
+                      "maximum": 2000,
+                      "minimum": 5,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "innerDiameter": {
+                      "default": 320,
+                      "description": "内径（不是半径）",
+                      "maximum": 4000,
+                      "minimum": 20,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "lipRadius": {
+                      "default": 4,
+                      "description": "唇口圆角半径（扩展键）",
+                      "maximum": 100,
+                      "minimum": 0,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "lipType": {
+                      "default": "round",
+                      "description": "唇口形式（扩展键）",
+                      "enum": [
+                        "round",
+                        "sharp"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "spinAxis": {
+                      "default": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "description": "涵道局部轴向；与核心新建部件一致，固定局部 +Z；朝向由 frame.rotationDeg 设置",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    },
+                    "wallThickness": {
+                      "default": 8,
+                      "description": "壁厚",
+                      "maximum": 200,
+                      "minimum": 0.5,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "duct"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.envelope"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cornerRadius": {
+                      "default": 6,
+                      "description": "圆角半径（扩展键）",
+                      "maximum": 200,
+                      "minimum": 0,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "kind": {
+                      "default": "battery",
+                      "description": "占位类型（扩展键）；仅语义标签，不改变几何",
+                      "enum": [
+                        "battery",
+                        "avionics",
+                        "payload"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "size": {
+                      "default": [
+                        120,
+                        80,
+                        40
+                      ],
+                      "description": "包络尺寸（扩展键）；X/Y/Z 三向尺寸，mm",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "load"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.frame_ring"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "layerCount": {
+                      "default": 1,
+                      "description": "层数（扩展键）",
+                      "maximum": 4,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "integer",
+                      "unit": "count"
+                    },
+                    "nodes": {
+                      "default": 6,
+                      "description": "环向节点数（扩展键）",
+                      "maximum": 24,
+                      "minimum": 3,
+                      "multipleOf": 1,
+                      "type": "integer",
+                      "unit": "count"
+                    },
+                    "ringRadius": {
+                      "default": 200,
+                      "description": "环半径（扩展键）",
+                      "maximum": 3000,
+                      "minimum": 10,
+                      "multipleOf": 5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "tubeRadius": {
+                      "default": 8,
+                      "description": "杆件半径（扩展键）",
+                      "maximum": 100,
+                      "minimum": 0.5,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "misc"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.hub"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "clampCount": {
+                      "default": 2,
+                      "description": "桨夹数量（扩展键）",
+                      "maximum": 8,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "integer",
+                      "unit": "count"
+                    },
+                    "hubDiameter": {
+                      "default": 60,
+                      "description": "桨毂直径（扩展键）",
+                      "maximum": 400,
+                      "minimum": 5,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "hubHeight": {
+                      "default": 40,
+                      "description": "桨毂高度（扩展键）",
+                      "maximum": 300,
+                      "minimum": 3,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "gear"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.motor"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "mountBoltCircle": {
+                      "default": 19,
+                      "description": "安装孔分布直径（扩展键）；仅标注，不建模孔位；出加工图不在首版范围",
+                      "maximum": 300,
+                      "minimum": 0,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "shaftDiameter": {
+                      "default": 5,
+                      "description": "轴径（扩展键）",
+                      "maximum": 60,
+                      "minimum": 0.5,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "shaftLength": {
+                      "default": 12,
+                      "description": "轴长（扩展键）",
+                      "maximum": 200,
+                      "minimum": 0,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "statorDiameter": {
+                      "default": 28.4,
+                      "description": "定子直径（扩展键）",
+                      "maximum": 300,
+                      "minimum": 5,
+                      "multipleOf": 0.1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "statorHeight": {
+                      "default": 31.2,
+                      "description": "定子高度（扩展键）",
+                      "maximum": 300,
+                      "minimum": 3,
+                      "multipleOf": 0.1,
+                      "type": "number",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "motor"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.rot.disk"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "diameter": {
+                      "default": 800,
+                      "description": "桨盘直径",
+                      "maximum": 3000,
+                      "minimum": 50,
+                      "multipleOf": 10,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "discThickness": {
+                      "default": 8,
+                      "description": "桨盘厚度",
+                      "maximum": 60,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "hubDiameter": {
+                      "default": 60,
+                      "description": "桨毂直径（扩展键）",
+                      "maximum": 200,
+                      "minimum": 10,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "hubHeight": {
+                      "default": 40,
+                      "description": "桨毂高度（扩展键）",
+                      "maximum": 200,
+                      "minimum": 5,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "spinAxis": {
+                      "default": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "description": "局部转轴；参数化旋翼固定为局部 +Z；整机朝向通过 frame.rotationDeg 设置",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "rot",
+                    "prop"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.rot.prop"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "airfoilId": {
+                      "default": "",
+                      "description": "桨叶翼型；引用设计文档 airfoils 中的资产；几何与气动共享同一引用，缺失时报错",
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "bladeCount": {
+                      "default": 2,
+                      "description": "桨叶数量",
+                      "maximum": 6,
+                      "minimum": 2,
+                      "multipleOf": 1,
+                      "type": "integer",
+                      "unit": "count"
+                    },
+                    "bladeShape": {
+                      "default": "apc_like",
+                      "description": "桨叶外形族（扩展键）；三档固定分布族；apc_like 更像真桨，但不宣称气动正确",
+                      "enum": [
+                        "flat",
+                        "tapered",
+                        "apc_like"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "diameter": {
+                      "default": 800,
+                      "description": "桨盘直径",
+                      "maximum": 3000,
+                      "minimum": 50,
+                      "multipleOf": 10,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "discThickness": {
+                      "default": 8,
+                      "description": "桨盘厚度（扩展键）；仅 display=disk 时参与几何",
+                      "maximum": 60,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "display": {
+                      "default": "blades",
+                      "description": "显示模式；disk=桨盘（快速布局）；blades=桨叶（展示/校验）；切换不改锚点与安装",
+                      "enum": [
+                        "disk",
+                        "blades"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "hubDiameter": {
+                      "default": 60,
+                      "description": "桨毂直径（扩展键）",
+                      "maximum": 200,
+                      "minimum": 10,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "hubHeight": {
+                      "default": 40,
+                      "description": "桨毂高度（扩展键）",
+                      "maximum": 200,
+                      "minimum": 5,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "pitch": {
+                      "default": 114.3,
+                      "description": "几何桨距（扩展键）；仅用于外形：桨距角 = atan(pitch / (2π r))，不代表气动性能",
+                      "maximum": 600,
+                      "minimum": 0,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "spinAxis": {
+                      "default": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "description": "局部转轴；参数化旋翼固定为局部 +Z；整机朝向通过 frame.rotationDeg 设置",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array",
+                      "unit": "mm"
+                    },
+                    "spinDir": {
+                      "default": "ccw",
+                      "description": "旋向；绕轴正向（从下游看向桨盘、沿 +Z 看）为参考；旋向只镜像桨叶，不改锚点",
+                      "enum": [
+                        "cw",
+                        "ccw"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "rot",
+                    "prop"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.wing.sections"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "airfoilId": {
+                      "default": "",
+                      "description": "默认翼型 ID",
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "incidenceDeg": {
+                      "default": 0,
+                      "description": "安装角",
+                      "maximum": 45,
+                      "minimum": -45,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "sections": {
+                      "default": [],
+                      "description": "翼面截面；stationSpan 严格递增；每项包含 sid/chord/leOffset/twistDeg",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cornerRadius": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "customLoop": {
+                            "items": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
+                              "type": "array"
+                            },
+                            "maxItems": 128,
+                            "minItems": 3,
+                            "type": "array"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "height": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          "station": {
+                            "maximum": 1,
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "width": {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array",
+                      "unit": "-"
+                    },
+                    "symmetric": {
+                      "default": false,
+                      "description": "对称翼面语义标记",
+                      "type": "boolean",
+                      "unit": "-"
+                    },
+                    "wingMode": {
+                      "default": "sections",
+                      "description": "翼面参数模式",
+                      "enum": [
+                        "sections"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "wing"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "templateId": {
+                      "const": "fastlda.wing.template"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "geometry": {
+                  "properties": {
+                    "generatorVersion": {
+                      "const": "1.0.0"
+                    }
+                  }
+                },
+                "params": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "airfoilId": {
+                      "default": "",
+                      "description": "默认翼型 ID；空值使用 NACA 0012；非空值必须引用当前翼型库",
+                      "type": "string",
+                      "unit": "-"
+                    },
+                    "dihedralDeg": {
+                      "default": 0,
+                      "description": "上反角",
+                      "maximum": 80,
+                      "minimum": -80,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "incidenceDeg": {
+                      "default": 0,
+                      "description": "安装角",
+                      "maximum": 45,
+                      "minimum": -45,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "rootChord": {
+                      "default": 300,
+                      "description": "根弦长",
+                      "maximum": 10000,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "span": {
+                      "default": 1000,
+                      "description": "单侧展长",
+                      "maximum": 20000,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "sweepDeg": {
+                      "default": 10,
+                      "description": "后掠角",
+                      "maximum": 75,
+                      "minimum": -75,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "sweepLocation": {
+                      "default": 0.25,
+                      "description": "后掠参考弦向位置",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "multipleOf": 0.05,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "symmetric": {
+                      "default": false,
+                      "description": "对称翼面语义标记",
+                      "type": "boolean",
+                      "unit": "-"
+                    },
+                    "taper": {
+                      "default": 0.6,
+                      "description": "梯形比；tipChord 存在时优先使用 tipChord",
+                      "maximum": 1,
+                      "minimum": 0.05,
+                      "multipleOf": 0.05,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "tipChord": {
+                      "default": 180,
+                      "description": "梢弦长",
+                      "maximum": 10000,
+                      "minimum": 1,
+                      "multipleOf": 1,
+                      "type": "number",
+                      "unit": "mm"
+                    },
+                    "twistDeg": {
+                      "default": 0,
+                      "description": "线性扭转",
+                      "maximum": 45,
+                      "minimum": -45,
+                      "multipleOf": 0.5,
+                      "type": "number",
+                      "unit": "ratio"
+                    },
+                    "wingMode": {
+                      "default": "template",
+                      "description": "翼面参数模式",
+                      "enum": [
+                        "template"
+                      ],
+                      "type": "string",
+                      "unit": "-"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "wing"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/$defs/node"
+            },
+            "type": "array"
+          },
+          "frame": {
+            "additionalProperties": false,
+            "properties": {
+              "position": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "rotationDeg": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "scale": {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "geometry": {
+            "additionalProperties": false,
+            "properties": {
+              "generatorVersion": {
+                "type": "string"
+              },
+              "templateId": {
+                "enum": [
+                  "fastlda.arm",
+                  "fastlda.body",
+                  "fastlda.canopy",
+                  "fastlda.duct",
+                  "fastlda.envelope",
+                  "fastlda.frame_ring",
+                  "fastlda.hub",
+                  "fastlda.motor",
+                  "fastlda.rot.disk",
+                  "fastlda.rot.prop",
+                  "fastlda.wing.sections",
+                  "fastlda.wing.template"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "templateId"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "params": {
+            "type": "object"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_:-]{0,63}$",
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "type": {
+            "enum": [
+              "arm",
+              "body",
+              "duct",
+              "gear",
+              "load",
+              "misc",
+              "motor",
+              "prop",
+              "rot",
+              "wing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "type",
+          "geometry"
+        ],
+        "type": "object"
+      }
+    },
+    "$id": "fastlda.design-tree-gen/v1",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "acceptance": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "check": {
+              "type": "string"
+            },
+            "equals": {},
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "minGap": {
+              "type": "number"
+            },
+            "otherRef": {
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "plane": {
+              "enum": [
+                "xy",
+                "xz",
+                "yz"
+              ]
+            },
+            "ref": {
+              "type": "string"
+            },
+            "tolerance": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "type": {
+              "type": "string"
+            },
+            "value": {}
+          },
+          "required": [
+            "check"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "globals": {
+        "additionalProperties": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ]
+        },
+        "type": "object"
+      },
+      "links": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "name": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "relations": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "roots": {
+        "items": {
+          "$ref": "#/$defs/node"
+        },
+        "type": "array"
+      },
+      "schema": {
+        "const": "fastlda.design-tree-gen/v1"
+      }
+    },
+    "required": [
+      "schema",
+      "roots"
+    ],
+    "type": "object"
+  },
+  "schemaHash": "sha256:c9db36abb9af8b335c88f7dfee6b7fa2c12e88f03160a635773aba3b30a4ef24",
+  "templateVersions": {
+    "fastlda.arm": "1.0.0",
+    "fastlda.body": "1.0.0",
+    "fastlda.canopy": "1.0.0",
+    "fastlda.duct": "1.0.0",
+    "fastlda.envelope": "1.0.0",
+    "fastlda.frame_ring": "1.0.0",
+    "fastlda.hub": "1.0.0",
+    "fastlda.motor": "1.0.0",
+    "fastlda.rot.disk": "1.0.0",
+    "fastlda.rot.prop": "1.0.0",
+    "fastlda.wing.sections": "1.0.0",
+    "fastlda.wing.template": "1.0.0"
+  }
+}
