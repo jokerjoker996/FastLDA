@@ -132,6 +132,12 @@ export {
   type DesignDataFormat,
   type DesignDataOutput
 } from './design/data-export'
+export {
+  DESIGN_TREE_SCHEMA,
+  designTreeToDocument,
+  normalizeDesignImportText,
+  type NormalizedDesignImport
+} from './design/tree-import'
 
 // ── 交换格式 ──
 export {

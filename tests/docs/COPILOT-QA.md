@@ -1,20 +1,20 @@
 # Copilot Harness 实验版 QA 报告
 
-日期：2026-11-30
+日期：2026-12-01
 
-范围：Copilot harness、原生工具、会话与检查点、MCP、终端、附件、子智能体、自定义机身和旋翼翼型。
+范围：Copilot harness、原生工具、会话与检查点、MCP、终端、附件、子智能体、自定义机身、旋翼翼型和设计树直接导入。
 
 ## 1. 最终质量指标
 
 | 指标 | 实测 |
 | --- | --- |
-| TypeScript 全量测试文件 | 105 / 105 通过 |
-| TypeScript 全量测试 | 982 / 982 通过 |
+| TypeScript 全量测试文件 | 106 / 106 通过 |
+| TypeScript 全量测试 | 986 / 986 通过 |
 | Python API | 7 / 7 通过 |
 | 通过率 | 100% |
 | 未解决 P0 / P1 harness 缺陷 | 0 / 0 |
 | TypeScript 类型检查 | 根工程与 `apps/desktop` 均通过 |
-| 内核纯度 | 通过，扫描 210 个源码文件 |
+| 内核纯度 | 通过，扫描 211 个源码文件 |
 | 进程边界 | 通过；保留 `packages/io/src/types.ts:376` 的既有扫描警告 |
 | 许可证 | 通过；桌面运行时依赖为空，清单一致 |
 | Electron 构建 | main / preload / renderer 均通过 |
@@ -108,3 +108,11 @@
 - 真实求解配置验收没有运行 `aero.run`，没有产生或宣称新的气动性能结果。求解算法由既有自动化测试回归。
 - 临时验收设计保留了“最低点低于地面”的真实几何检查提示，原因是测试机身原点位于地面；它不是 Copilot 运行错误，也未通过移动测试模型来掩盖。
 - 未执行语句覆盖率采集或完整 OWASP Top 10 审计；这些仍是正式发布前的独立质量工作。
+
+
+## 6. 设计树导入验收（后续增量）
+
+- `tests/unit/design-tree-import.test.ts` 使用真实 `python-api/tests/fixtures/fixedwing.fastlda`，执行项目包→设计树→真实打开处理→`buildScene`；文档逐字段一致，所有部件都有几何面与有限世界坐标。
+- 覆盖确定性元数据默认值、重复 ID、循环、父子矛盾、缺少文档 ID 和不支持的设计树 schema。
+- 真实 Electron 窗口通过“项目 → 打开项目”选择 Python 导出的 `design-tree-smoke.json`；界面显示“已打开项目”、revision 1，机身、翼面与尾翼正常显示。
+- 截图证据：`tmp/design-tree-imported-fit.png`。真实窗口已关闭。

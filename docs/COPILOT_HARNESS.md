@@ -290,6 +290,12 @@ interface CopilotHarness {
 
 Python 参数化入口使用 `Design.add_body()`、`Design.add_custom_body()`、`Design.add_airfoil()` 与 `Design.add_rotor()`。它们直接写同一设计文档并进入事务历史；旋翼只保存 `airfoil_id` 引用，不复制坐标。
 
+### 生成式模型的设计树入口
+
+“项目 → 打开项目”同时支持 `.fastlda` 项目包、完整 `fastlda.design/v1` JSON 和 `fastlda.design-tree/v1` 设计树 JSON。设计树的嵌套 `roots/children` 会还原为部件表，保留参数、几何模板、父子变换、关系、链接、资产与翼型，再由同一核心校验和视口管线生成完整几何。
+
+生成结果必须包含稳定的 `documentId` 与合法部件 ID；重复 ID、循环、层级矛盾和超过 4096 个部件或 64 层嵌套会被明确拒绝。缺失的显示元数据使用确定性默认值，几何和引用不会被猜测修复。Python 可用 `design.export_data("tree.json", "tree-json")` 生成该格式。
+
 随附示例：
 
 - 项目级技能：`.agents/skills/fastlda-development/SKILL.md`

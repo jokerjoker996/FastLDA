@@ -89,7 +89,7 @@ export async function chooseOpenPath(options: ChoosePathOptions): Promise<string
 
 export const PROJECT_FILTERS: DialogFileFilter[] = [
   { name: 'FastLDA 项目包', extensions: ['fastlda'] },
-  { name: '设计文档 JSON', extensions: ['json'] }
+  { name: '设计文档 / 设计树 JSON', extensions: ['json'] }
 ]
 
 export const MESH_FILTERS: DialogFileFilter[] = [

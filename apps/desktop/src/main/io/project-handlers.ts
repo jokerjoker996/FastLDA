@@ -16,6 +16,7 @@ import {
   readProjectPackage,
   sha256Digest,
   sniffFormat,
+  normalizeDesignImportText,
   utf8Decode,
   PROJECT_PACKAGE_EXTENSION,
   type FastLDADocument,
@@ -201,13 +202,15 @@ export async function handleOpenProject(
       }
     }
 
-    // 纯 JSON 设计文档：同样走 core 的内容级加载（唯一迁移真相）
+    // 普通文档与设计树共用 core 的内容级加载；树只在此处还原为扁平部件表。
     const text = utf8Decode(bytes)
-    const loaded = loadViaCore(text)
+    const normalized = normalizeDesignImportText(text)
+    const loaded = loadViaCore(normalized.text)
     if (!loaded.ok) return salvageFailure(target, loaded.error, text, deps)
-    deps.logger.info('设计文档已打开', {
+    deps.logger.info(normalized.sourceFormat === 'design-tree' ? '设计树已打开' : '设计文档已打开', {
       path: target,
       revision: loaded.revision,
+      componentCount: normalized.componentCount,
       readOnly: loaded.readOnly
     })
     return {
