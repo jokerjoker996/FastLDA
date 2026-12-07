@@ -678,4 +678,23 @@ describe('真实能力探测与只读降级 · AAA', () => {
     const messages = fetchImpl.requests[0]?.body.messages as { role: string; content: unknown }[]
     expect(messages.some(message => message.role === 'system' && String(message.content).includes('不得声称本次调用了任何工具'))).toBe(true)
   })
+
+  it('AAA: 工具循环聚合所有模型调用、token 与推理档位', async () => {
+    // Arrange
+    const toolResponse = (name: string) => ({
+      choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `call_${name}`, type: 'function', function: { name, arguments: '{}' } }] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 5, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 2 } },
+    })
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('probe') }, { body: toolResponse('harness_ping') }, { body: toolResponse('design__get_state') }, { body: completionBody('读取完成') }] })
+    const status = await service.getStatus()
+    await service.testConnection(status.defaultProviderId!)
+    // Act
+    const result = await service.runTurn({ text: '只读分析；不要修改', mode: 'approval', sessionId: 'aggregate', reasoningEffort: 'xhigh' })
+    // Assert
+    expect(result.ok).toBe(true)
+    expect(fetchImpl.requests).toHaveLength(4)
+    expect(result.modelCalls).toBe(2)
+    expect(result.reasoningEffort).toBe('xhigh')
+    expect(result.usage).toEqual({ promptTokens: 15, completionTokens: 23, cachedTokens: 2 })
+  })
 })
