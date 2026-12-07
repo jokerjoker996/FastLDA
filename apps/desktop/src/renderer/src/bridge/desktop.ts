@@ -12,7 +12,7 @@ import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
 // 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
 // 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
 import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
-import type { AiAgentState, AiCapabilities, AiConsultRecord, AiEvidenceSnapshot, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import type { AiAgentState, AiCapabilities, AiConsultRecord, AiEvidenceSnapshot, AiMemoryRecord, AiMemorySettings, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
 import { prepareGlbExport, prepareStlExport } from './exchange'
 import { analyzeAttachments, type IncomingAttachmentLike } from './attachments'
 import type { CoreBackend } from './core'
@@ -338,7 +338,7 @@ function previewFromValue(value: unknown, fallbackRevision: number): { id: strin
   const previewId = typeof preview['previewId'] === 'string' ? preview['previewId'] : typeof preview['id'] === 'string' ? (preview['id'] as string) : ''
   return {
     id: previewId,
-    baseRevision: typeof preview['baseRevision'] === 'number' ? (preview['baseRevision'] as number) : fallbackRevision,
+    baseRevision: typeof preview['baseRevision'] === 'number' ? preview['baseRevision'] : fallbackRevision,
     commands: normalizedCommands,
     summary: typeof preview['summary'] === 'string' ? preview['summary'] : typeof preview['intent'] === 'string' ? preview['intent'] : '',
     affectedIds: Array.isArray(preview['affectedIds']) ? (preview['affectedIds'] as string[]) : [],
@@ -589,7 +589,7 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       const terminal = asRecord(result.ok ? result.value : null)?.terminal
       return terminal ? terminal as AiTerminalSession : null
     },
-    async readTerminal(id, offset = 0) {
+    async readTerminal(id, offset) {
       const result = await callBridge(api => api.ai.terminal({ action: 'read', id, offset }))
       return result.ok ? result.value as AiTerminalOutput : null
     },
@@ -626,6 +626,57 @@ export function createAiPort(backend?: CoreBackend): AiPort {
         graphs: Array.isArray(value?.graphs) ? value.graphs as AiEvidenceSnapshot['graphs'] : [],
         artifacts: Array.isArray(value?.artifacts) ? value.artifacts as AiEvidenceSnapshot['artifacts'] : [],
       }
+    },
+    async listMemory(includeArchived = false) {
+      const result = await callBridge(api => api.ai.memory({ action: 'list', includeArchived }))
+      const records = asRecord(result.ok ? result.value : null)?.records
+      return Array.isArray(records) ? records as AiMemoryRecord[] : []
+    },
+    async searchMemory(query) {
+      const result = await callBridge(api => api.ai.memory({ action: 'search', query }))
+      const records = asRecord(result.ok ? result.value : null)?.records
+      return Array.isArray(records) ? records as AiMemoryRecord[] : []
+    },
+    async rememberMemory(input) {
+      const result = await callBridge(api => api.ai.memory({ action: 'remember', ...input }))
+      const record = asRecord(result.ok ? result.value : null)?.record
+      return record ? record as AiMemoryRecord : null
+    },
+    async updateMemory(id, patch) {
+      const result = await callBridge(api => api.ai.memory({ action: 'update', id, ...patch }))
+      const record = asRecord(result.ok ? result.value : null)?.record
+      return record ? record as AiMemoryRecord : null
+    },
+    async setMemoryPinned(id, pinned) {
+      const result = await callBridge(api => api.ai.memory({ action: 'pin', id, pinned }))
+      const record = asRecord(result.ok ? result.value : null)?.record
+      return record ? record as AiMemoryRecord : null
+    },
+    async setMemoryArchived(id, archived) {
+      const result = await callBridge(api => api.ai.memory({ action: 'archive', id, archived }))
+      const record = asRecord(result.ok ? result.value : null)?.record
+      return record ? record as AiMemoryRecord : null
+    },
+    async deleteMemory(id) {
+      const result = await callBridge(api => api.ai.memory({ action: 'delete', id }))
+      return result.ok && asRecord(result.value)?.removed === true
+    },
+    async getMemorySettings() {
+      const result = await callBridge(api => api.ai.memory({ action: 'getSettings' }))
+      const settings = asRecord(result.ok ? result.value : null)?.settings
+      if (!settings) throw new Error(result.ok ? '记忆设置格式无效' : result.message)
+      return settings as AiMemorySettings
+    },
+    async updateMemorySettings(patch) {
+      const result = await callBridge(api => api.ai.memory({ action: 'settings', ...patch }))
+      const settings = asRecord(result.ok ? result.value : null)?.settings
+      if (!settings) throw new Error(result.ok ? '记忆设置格式无效' : result.message)
+      return settings as AiMemorySettings
+    },
+    async memoryStats() {
+      const result = await callBridge(api => api.ai.memory({ action: 'stats' }))
+      const stats = asRecord(result.ok ? result.value : null)?.stats
+      return stats ? stats as { active: number; archived: number; corrupted: number } : { active: 0, archived: 0, corrupted: 0 }
     },
     async importAttachments(files, document) {
       const result = await callBridge(api => api.ai.importAttachments(files ? { files } : {}))
