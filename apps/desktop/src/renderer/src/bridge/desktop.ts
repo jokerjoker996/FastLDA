@@ -12,7 +12,7 @@ import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
 // 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
 // 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
 import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
-import type { AiAgentState, AiCapabilities, AiConsultRecord, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import type { AiAgentState, AiCapabilities, AiConsultRecord, AiEvidenceSnapshot, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
 import { prepareGlbExport, prepareStlExport } from './exchange'
 import { analyzeAttachments, type IncomingAttachmentLike } from './attachments'
 import type { CoreBackend } from './core'
@@ -618,6 +618,14 @@ export function createAiPort(backend?: CoreBackend): AiPort {
     async cancelAgent(id) {
       const result = await callBridge(api => api.ai.agents({ action: 'cancel', id }))
       return result.ok && asRecord(result.value)?.cancelled === true
+    },
+    async getAgentEvidence(sessionId) {
+      const result = await callBridge(api => api.ai.agents({ action: 'evidence', sessionId }))
+      const value = asRecord(result.ok ? result.value : null)
+      return {
+        graphs: Array.isArray(value?.graphs) ? value.graphs as AiEvidenceSnapshot['graphs'] : [],
+        artifacts: Array.isArray(value?.artifacts) ? value.artifacts as AiEvidenceSnapshot['artifacts'] : [],
+      }
     },
     async importAttachments(files, document) {
       const result = await callBridge(api => api.ai.importAttachments(files ? { files } : {}))
