@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useEditor, useEditorStore } from '../hooks/useEditor'
 import type { AiAgentState, AiEvidenceSnapshot, AiSessionSummary } from '../ports'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
-import { executionsFromActivities, executionsFromConsultations, executionsFromEvidence, formatCny, formatTokens, summarizeModelUsage } from '../session/usageSummary'
+import { executionsFromActivities, executionsFromConsultations, executionsFromEvidence, formatCny, summarizeModelUsage } from '../session/usageSummary'
 import { AiPanel } from './AiPanel'
+import { UsageDialog } from './UsageDialog'
 import { Btn, Empty } from './common'
 
 /** 搜索只读摘要；排序不修改端口返回的原数组。 */
@@ -28,6 +29,9 @@ export function AgentWorkspace(): ReactNode {
   const [renameValue, setRenameValue] = useState('')
   const [deleteConfirmationId, setDeleteConfirmationId] = useState<string | null>(null)
   const [managementBusy, setManagementBusy] = useState(false)
+  const [usageOpen, setUsageOpen] = useState(false)
+  const closeUsage = useCallback(() => setUsageOpen(false), [])
+  const helpUsage = useCallback(() => { setUsageOpen(false); store.toggleHelp('help/ai/usage-cost') }, [store])
   const sessions = useMemo(() => filterAgentSessions(snap.ai.sessions, query), [snap.ai.sessions, query])
   const usage = useMemo(() => summarizeModelUsage([
     ...executionsFromActivities(snap.ai.activities),
@@ -136,12 +140,14 @@ export function AgentWorkspace(): ReactNode {
       <aside aria-label="当前工作与产物" style={{ display: 'flex', flexDirection: 'column', flex: '0 1 300px', width: 300, minWidth: 220, minHeight: 0, background: COLORS.panel, borderLeft: `1px solid ${COLORS.border}` }}>
         <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: SPACE.lg, borderBottom: `1px solid ${COLORS.border}` }}>
           <strong style={{ font: FONT.panelTitle }}>工作与产物</strong>
-          <Btn label="帮助" subtle onClick={() => store.toggleHelp(null)} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
+            {usage.entries.length ? <Btn label={`用量 ${usage.modelCalls} 次 · ${usage.totalCny !== null ? `¥${formatCny(usage.totalCny)}` : '部分'}`} subtle title="查看模型用量与估算费用" onClick={() => setUsageOpen(true)} /> : null}
+            <Btn label="帮助" subtle onClick={() => store.toggleHelp(null)} />
+          </div>
         </header>
         <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: SPACE.md }}>
           {snap.ai.currentPlan ? <SummarySection title="当前计划"><strong>{snap.ai.currentPlan.title}</strong><ol style={{ margin: `${SPACE.sm}px 0 0`, paddingLeft: 18, lineHeight: 1.6 }}>{snap.ai.currentPlan.steps.map(step => <li key={step}>{step}</li>)}</ol></SummarySection> : null}
           {snap.ai.activities.length ? <SummarySection title="活动">{snap.ai.activities.slice(-6).reverse().map(activity => <SummaryRow key={activity.id} title={activity.summary} meta={activity.toolName} tone={activity.status === 'error' ? 'error' : activity.status === 'running' ? 'accent' : 'default'} />)}</SummarySection> : null}
-          {usage.entries.length ? <SummarySection title="用量与估算费用"><strong>{usage.modelCalls} 次模型调用</strong><div>输入 {formatTokens(usage.promptTokens)} · 缓存 {formatTokens(usage.cachedTokens)} · 输出 {formatTokens(usage.completionTokens)}</div><div>{usage.totalCny !== null ? `公开按量估算 ¥${formatCny(usage.totalCny)}` : `可估算部分 ¥${formatCny(usage.knownCny)} · 完整费用未知`}</div><div style={{ marginTop: SPACE.sm }}><Btn label="计费说明" subtle onClick={() => store.toggleHelp('help/ai/usage-cost')} /></div></SummarySection> : null}
           {snap.ai.attachments.length ? <SummarySection title="附件">{snap.ai.attachments.map(attachment => <SummaryRow key={attachment.id} title={attachment.title} meta={attachment.summary} />)}</SummarySection> : null}
           {currentCheckpoints.length ? <SummarySection title="检查点">{currentCheckpoints.slice(-6).reverse().map(item => <SummaryRow key={item.id} title={item.path} meta={`${item.operation} · +${item.additions} / −${item.deletions}`} />)}</SummarySection> : null}
           {snap.ai.agents.length ? <SummarySection title="子任务">{snap.ai.agents.map(agent => <AgentSummary key={agent.id} agent={agent} />)}</SummarySection> : null}
@@ -149,6 +155,7 @@ export function AgentWorkspace(): ReactNode {
           {!snap.ai.currentPlan && !snap.ai.activities.length && !snap.ai.attachments.length && !currentCheckpoints.length && !snap.ai.agents.length && !snap.ai.evidence.graphs.length && !usage.entries.length ? <Empty text="暂无计划、活动或产物" /> : null}
         </div>
       </aside>
+      {usageOpen ? <UsageDialog summary={usage} onClose={closeUsage} onHelp={helpUsage} /> : null}
     </main>
   )
 }

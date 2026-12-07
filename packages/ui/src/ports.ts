@@ -184,7 +184,7 @@ export interface HistoryEntryLike {
 
 export interface CommitOptionsLike {
   source: CommandSource
-  label?: string
+  label: string
   baseRevision?: number
   /** 数值输入去抖后的合并在内核兜底（01 §5.5.1）；拖动**不传**。 */
   mergeKey?: string
@@ -278,7 +278,7 @@ export interface ParamSpecLike {
   step?: number
   precision?: number
   mode: ParamMode
-  group?: string
+  group: string
   advanced?: boolean
   options?: { value: string; label: string }[]
 }
@@ -419,6 +419,7 @@ export interface AiEvidenceNode {
   status: 'pending' | 'ready' | 'running' | 'waiting-approval' | 'completed' | 'failed' | 'stale' | 'cancelled'
   attempt: number
   idempotencyKey: string
+  createdAtMs: number
   inputRefs: string[]
   outputRefs: string[]
   error: string | null
@@ -472,7 +473,7 @@ export interface AiCapabilities {
   workspaceRoot: string
   tools: { name: string; description: string; permission: string; enabled: boolean }[]
   skills: { id: string; name: string; description: string; enabled: boolean; scope: string; path: string; error?: string }[]
-  plugins: { id: string; name: string; version: string; description: string; enabled: boolean; path: string; tools: string[]; error?: string }[]
+  plugins: { id: string; name: string; version: string; description: string; path: string; tools: string[]; error?: string }[]
   disabledTools: string[]
 }
 
@@ -566,10 +567,10 @@ export interface AiPort {
   resolveApproval?(approvalId: string, approved: boolean): Promise<boolean>
   cancel?(aiRunId: string): Promise<boolean>
   setWorkspace?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
-  setExtension?(kind: 'skill' | 'plugin' | 'tool', id: string, enabled: boolean): Promise<{ ok: true; capabilities: AiCapabilities } | { ok: false; message: string }>
+  setExtension?(kind: 'skill' | 'plugin' | 'tool', id: string, enabled: boolean): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
   installSkill?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
   installPlugin?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
-  importAttachments?(files?: CopilotAttachmentInput[], document?: DocumentLike): Promise<{ ok: true; attachments: CopilotAttachment[] } | { ok: false; message: string; code?: string }>
+  importAttachments?(files?: CopilotAttachmentInput[], document?: DocumentLike): Promise<{ ok: true; attachments: CopilotAttachment[]; message?: string; code?: string } | { ok: false; message: string; code?: string }>
   saveSession?(session: AiSessionData): Promise<boolean>
   listSessions?(): Promise<AiSessionSummary[]>
   loadSession?(id?: string): Promise<AiSessionData | null>
@@ -618,7 +619,7 @@ export interface DesktopPort {
    */
   exportGlb(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
   /** 整个设计导出为单个二进制 STL。 */
-  exportStl?(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
+  exportStl?(request: { document: DocumentLike }): Promise<FileDialogResult>
   /** 本地实验：精确参数化部件与网格转换部件混合导出 STEP。 */
   exportStep?(request: { document: DocumentLike }): Promise<FileDialogResult>
   /** 导出完整设计、嵌套设计树或部件参数表。 */
@@ -668,14 +669,18 @@ export interface EditorPorts {
 
 // ───────────────────────────── 视图模型（03 §5.5 / §5.6） ─────────────────────────────
 
-export type TreeBadge = 'linked' | 'instance' | 'rule' | 'unbound' | 'ai-preview'
+export type TreeBadge = 'linked' | 'instance' | 'unbound' | 'ai-preview'
 
 export interface TreeItem {
   id: ComponentId
   label: string
   type: string
   role?: string
+  name: string
   parentId: ComponentId | null
+  order: number
+  frame: FrameLike
+  params: Record<string, ParamValue>
   depth: number
   children: TreeItem[]
   hidden: boolean
@@ -687,16 +692,17 @@ export interface TreeItem {
 export interface ParamField {
   key: string
   label: string
-  unit?: string
+  unit: string
   mode: ParamMode
   value: ParamValue
   raw: ParamValue
   min?: number
   max?: number
-  step: number
+  step?: number
   precision: number
   group: string
   advanced: boolean
+  options?: { value: string; label: string }[]
   source: 'manual' | 'link' | 'rule' | 'default'
   sourceLabel: string
   sourceRef?: { linkId?: string; relationId?: string; componentId?: string; param?: string }
@@ -715,7 +721,7 @@ export interface ParamSection {
 export interface SelectionSummary {
   count: number
   primary?: ComponentLike
-  centroid: Vec3
+  centroid?: Vec3
 }
 
 
@@ -733,7 +739,7 @@ export interface AeroAirfoilPolarData {
 
 export interface AeroRunOptions {
   freestream: Vec3
-  angleOfAttackDeg?: number
+  angleOfAttackDeg: number
   density?: number
   momentReference?: Vec3
   spanwisePanels?: number
@@ -763,10 +769,10 @@ export interface AeroBodyPanelData {
   normal: Vec3
   area: number
   componentId?: string
-  strength: number
-  cp: number
-  velocity: Vec3
-  force: Vec3
+  strength?: number
+  cp?: number
+  velocity?: Vec3
+  force?: Vec3
 }
 
 export interface AeroWingPanelData {
@@ -777,8 +783,9 @@ export interface AeroWingPanelData {
   normal: Vec3
   area: number
   componentId?: string
-  gamma: number
-  sectionCl: number
+  strength?: number
+  gamma?: number
+  sectionCl?: number
   sectionCd?: number
   sectionCm?: number
   profileDrag?: number
@@ -786,17 +793,18 @@ export interface AeroWingPanelData {
   mach?: number
   polarStatus?: 'ok' | 'outside-cl' | 'no-data'
   polarMessage?: string
-  inducedVelocity: Vec3
-  localVelocity: Vec3
-  force: Vec3
+  inducedVelocityAtDisk?: Vec3
+  localVelocity?: Vec3
+  force?: Vec3
 }
 
 export interface AeroFilamentData {
   boundRight: Vec3
   boundLeft: Vec3
-  farRight: Vec3
-  farLeft: Vec3
-  gamma: number
+  control: Vec3
+  boundMidpoint: Vec3
+  normal: Vec3
+  area: number
   componentId?: string
 }
 
@@ -805,7 +813,7 @@ export interface AeroWakeData {
   axis: Vec3
   radius: number
   farWakeRadius: number
-  inducedVelocityAtDisk: number
+  inducedVelocityAtDisk: Vec3
   wakeDirection: Vec3
   componentId: string
   ductId?: string
@@ -838,8 +846,8 @@ export interface AeroResultData {
     referenceArea: number
     cl: number
     lift: number
-    force: Vec3
-    moment: Vec3
+    force: number
+    moment: number
     profileDrag?: number
     profileMoment?: Vec3
     stalledPanels?: number
@@ -853,7 +861,7 @@ export interface AeroResultData {
     angleOfAttackDeg: number
     density: number
     freestream: Vec3
-    solverMode: 'hybrid' | 'panel3d' | 'panel3d-lifting'
+    solverMode?: 'hybrid' | 'panel3d' | 'panel3d-lifting'
   }
   /** 本次实际使用的有效极曲线，供同文档同工况缓存复用。 */
   airfoilPolars?: Record<string, AeroAirfoilPolarData>
@@ -888,7 +896,7 @@ export interface AeroWorkspaceSetup {
   spanwisePanels: number
   chordwisePanels: number
   meshQuality: 'low' | 'medium' | 'high'
-  solverMode: 'hybrid' | 'panel3d' | 'panel3d-lifting'
+  solverMode?: 'hybrid' | 'panel3d' | 'panel3d-lifting'
   useAirfoilPolars: boolean
   polarNCrit: number
 }
@@ -899,7 +907,7 @@ export interface AeroWorkspaceSnapshot {
   stage: 'idle' | 'polars' | 'solve' | 'visualize'
   error: string | null
   result: AeroResultData | null
-  resultRevision: number | null
+  resultRevision: number
   jobId: string | null
   loadedPolars: Record<string, AeroAirfoilPolarData> | null
   polarNotice: string | null
