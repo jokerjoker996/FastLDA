@@ -619,7 +619,7 @@ export interface DesktopPort {
    */
   exportGlb(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
   /** 整个设计导出为单个二进制 STL。 */
-  exportStl?(request: { document: DocumentLike }): Promise<FileDialogResult>
+  exportStl?(request: { document: DocumentLike; includeHidden: boolean; hiddenIds?: readonly ComponentId[] }): Promise<FileDialogResult>
   /** 本地实验：精确参数化部件与网格转换部件混合导出 STEP。 */
   exportStep?(request: { document: DocumentLike }): Promise<FileDialogResult>
   /** 导出完整设计、嵌套设计树或部件参数表。 */
