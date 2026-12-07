@@ -125,12 +125,15 @@ node scripts/build-manifest.mjs             # 生成 dist/build-manifest.json �
 | `fastlda:ai.session` | AI接入 | `save/list/latest/load`；`rename/pin/duplicate/delete` 管理；`consult/consultations/respondConsultation/cancelConsultation` 提供可信来源、持久化的跨会话咨询 |
 | `fastlda:ai.capabilities` / `.setExtension` | AI接入 | 工具、技能、插件、会话工具统一启停；关闭咨询工具只禁止模型主动调用，不删除既有记录 |
 | `fastlda:ai.agents` / `.approve` / `.cancel` | AI接入 | 子任务、一次性审批与取消；跨会话目标回合默认只读，不自动接受设计预览 |
+| `fastlda:ai.memory` | AI接入 | 本地长期记忆检索、新增、编辑、置顶、归档、删除和召回设置；永久删除只允许用户操作 |
 
 跨会话咨询不新增 IPC 通道，使用 `fastlda:ai.session` 的显式 action。模型工具只看到 `sessions.list` / `sessions.consult`；`fromSessionId` 与 `consultDepth` 仅由主进程上下文提供，模型参数中的同名字段无效。记录存放于 `copilot/consultations/`，单会话最多 100 条；问题、答复、历史、转发深度与目标并发均有界。刷新只恢复记录，活动记录必须由用户显式继续。
 
 `fastlda:ai.agents` 另支持 `action=evidence`，只返回当前 sessionId 的任务图与产物元数据，不返回产物正文。F01 数据位于 `copilot/evidence/artifacts/` 与 `copilot/evidence/graphs/`；跨会话用量位于 `copilot/consult-executions/`。图恢复、咨询恢复均不得自动重放副作用。
 
 模型费用按 `packages/ai/src/cost/model-cost.ts` 的唯一规则估算：实际响应模型优先，缓存未命中输入、缓存命中输入与输出分别计价；未知模型或非法计量拒绝估算。UI 显示的是公开按量参考值，不是科研账户账单。价格来源与验收见 `docs/upgrade/2026-12-07/07-F01-INTEGRATION-REPORT.md`。
+
+长期记忆位于 `copilot/memory/records/`、`settings.json` 和 `counters.json`。`memory.search/list` 只读；`memory.remember/archive` 需要审批且模型来源恒为未验证。普通对话、子任务和跨会话咨询共用按任务检索的召回逻辑，不全量回放历史。摘要按同一会话每四个成功回合生成，计数持久化；记忆召回或保存失败不得阻断模型与设计功能。
 
 ### 5.1 导出通道的载荷形状（**容易踩错，单独写清**）
 
