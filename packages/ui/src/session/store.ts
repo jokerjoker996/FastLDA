@@ -23,6 +23,7 @@ import type {
   AiRunEvent,
   AiCheckpointSummary,
   AiConsultRecord,
+  AiEvidenceSnapshot,
   AiPlanCard,
   AiSessionSummary,
   AeroAirfoilPolarData,
@@ -120,6 +121,7 @@ export interface AiState {
   checkpoints: AiCheckpointSummary[]
   mcpServers: McpServerState[]
   agents: AiAgentState[]
+  evidence: AiEvidenceSnapshot
 }
 
 export interface EditorSnapshot {
@@ -232,7 +234,7 @@ export class EditorStore {
         busy: false, prompt: '', preview: null, candidateReport: null, currentPlan: null, message: null, messages: [],
         webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
         mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`, sessionTitle: '新会话',
-        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [],
+        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [], evidence: { graphs: [], artifacts: [] },
       },
       canUndo: opts.ports.bus.canUndo?.() ?? false,
       canRedo: opts.ports.bus.canRedo?.() ?? false,
@@ -827,7 +829,7 @@ export class EditorStore {
       mode: session.mode, reasoningEffort: session.reasoningEffort,
       autoApply: session.mode === 'auto' || session.mode === 'develop', messages: session.messages,
       activities: session.activities, attachments: session.attachments, busy: false, currentRunId: null, streamingText: null,
-      pendingApproval: null, preview: null, candidateReport: null, currentPlan: null, message: null, agents: [], checkpoints: [], consultations: [], consultBusy: false,
+      pendingApproval: null, preview: null, candidateReport: null, currentPlan: null, message: null, agents: [], checkpoints: [], consultations: [], consultBusy: false, evidence: { graphs: [], artifacts: [] },
     } })
   }
 
@@ -1005,6 +1007,12 @@ export class EditorStore {
     }) } })
   }
 
+  async refreshAiEvidence(): Promise<void> {
+    const sessionId = this.snap.ai.sessionId
+    const evidence = await this.ports.ai?.getAgentEvidence?.(sessionId)
+    if (evidence && this.snap.ai.sessionId === sessionId) this.set({ ai: { ...this.snap.ai, evidence } })
+  }
+
   async launchAiAgent(role: AiAgentState['role']): Promise<void> {
     const fallback = role === 'modeling' ? '分析当前设计并提出一个可审查的参数化建模修改' : role === 'solver' ? '读取配置，运行实际支持的计算并报告结果边界' : '独立检查当前设计并指出缺失证据'
     const agent = await this.ports.ai?.launchAgent?.(role, this.snap.ai.prompt.trim() || fallback, this.snap.ai.sessionId, this.snap.ai.mode)
@@ -1095,6 +1103,14 @@ export class EditorStore {
         id, type: event.type, ...(event.toolName ? { toolName: event.toolName } : {}),
         status: event.status ?? (event.type.endsWith('failed') ? 'error' : event.type.endsWith('started') ? 'running' : 'ok'),
         summary, ...(detail ? { detail } : {}), timestampMs: event.timestampMs,
+        ...(event.type === 'model.completed' ? {
+          aiRunId: event.aiRunId,
+          ...(event.requestedModel ? { requestedModel: event.requestedModel } : {}),
+          ...(event.actualModel !== undefined ? { actualModel: event.actualModel } : {}),
+          ...(event.reasoningEffort !== undefined ? { reasoningEffort: event.reasoningEffort } : {}),
+          ...(event.usage ? { usage: event.usage } : {}),
+          ...(event.cost ? { cost: event.cost } : {}),
+        } : {}),
       }
       const activities = [...this.snap.ai.activities]
       const index = activities.findIndex(item => item.id === id)
@@ -1395,7 +1411,7 @@ export class EditorStore {
     const preview = this.snap.ai.preview
     if (preview) this.ports.bus.rejectPreview?.(preview.previewId)
     this.set({ ai: {
-      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], checkpoints: [], consultations: [], preview: null, candidateReport: null, currentPlan: null, pendingApproval: null,
+      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], checkpoints: [], consultations: [], evidence: { graphs: [], artifacts: [] }, preview: null, candidateReport: null, currentPlan: null, pendingApproval: null,
       busy: false, currentRunId: null, streamingText: null, consultBusy: false, message: null, sessionId: `session_${(this.ports.now ?? Date.now)()}`, sessionTitle: '新会话',
     } })
   }
