@@ -22,6 +22,7 @@ import type {
   AiPreviewLike,
   AiRunEvent,
   AiCheckpointSummary,
+  AiConsultRecord,
   AiPlanCard,
   AiSessionSummary,
   AeroAirfoilPolarData,
@@ -68,6 +69,7 @@ export interface PanelState {
   leftWidth: number
   rightWidth: number
   aiOpen: boolean
+  agentWorkspaceOpen: boolean
   aeroOpen: boolean
   helpOpen: boolean
   helpAnchor: string | null
@@ -105,6 +107,7 @@ export interface AiState {
   mode: CopilotMode
   reasoningEffort: CopilotEffort
   sessionId: string
+  sessionTitle: string
   currentRunId: string | null
   streamingText: string | null
   activities: AiActivity[]
@@ -112,6 +115,8 @@ export interface AiState {
   capabilities: AiCapabilities | null
   attachments: CopilotAttachment[]
   sessions: AiSessionSummary[]
+  consultations: AiConsultRecord[]
+  consultBusy: boolean
   checkpoints: AiCheckpointSummary[]
   mcpServers: McpServerState[]
   agents: AiAgentState[]
@@ -171,6 +176,7 @@ function defaultPanels(overrides?: Partial<PanelState>): PanelState {
     leftWidth: 260,
     rightWidth: 320,
     aiOpen: false,
+    agentWorkspaceOpen: false,
     aeroOpen: false,
     helpOpen: false,
     helpAnchor: null,
@@ -225,8 +231,8 @@ export class EditorStore {
       ai: {
         busy: false, prompt: '', preview: null, candidateReport: null, currentPlan: null, message: null, messages: [],
         webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
-        mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`,
-        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], checkpoints: [], mcpServers: [], agents: [],
+        mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`, sessionTitle: '新会话',
+        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [],
       },
       canUndo: opts.ports.bus.canUndo?.() ?? false,
       canRedo: opts.ports.bus.canRedo?.() ?? false,
@@ -406,6 +412,17 @@ export class EditorStore {
 
   setPanels(patch: Partial<PanelState>): void {
     this.set({ panels: { ...this.snap.panels, ...patch } })
+  }
+
+  /** 只切换呈现，不重建、不清空当前 Agent 会话。 */
+  openAgentWorkspace(): void {
+    if (this.snap.panels.agentWorkspaceOpen) return
+    this.set({ panels: { ...this.snap.panels, agentWorkspaceOpen: true } })
+  }
+
+  closeAgentWorkspace(): void {
+    if (!this.snap.panels.agentWorkspaceOpen) return
+    this.set({ panels: { ...this.snap.panels, agentWorkspaceOpen: false } })
   }
 
   toggleHelp(anchor?: string | null): void {
@@ -752,7 +769,12 @@ export class EditorStore {
     if (!clean) return
     this.aiMessageSequence += 1
     const message = { id: `chat_${this.aiMessageSequence}`, role, text: clean }
-    this.set({ ai: { ...this.snap.ai, messages: [...this.snap.ai.messages, message].slice(-40) } })
+    const firstUserMessage = role === 'user' && !this.snap.ai.messages.some(item => item.role === 'user')
+    this.set({ ai: {
+      ...this.snap.ai,
+      ...(firstUserMessage && this.snap.ai.sessionTitle === '新会话' ? { sessionTitle: clean.slice(0, 100) } : {}),
+      messages: [...this.snap.ai.messages, message].slice(-40),
+    } })
     this.persistAiSession()
   }
 
@@ -762,9 +784,12 @@ export class EditorStore {
     if (this.aiPersistTimer) clearTimeout(this.aiPersistTimer)
     this.aiPersistTimer = setTimeout(() => {
       const ai = this.snap.ai
-      const title = ai.messages.find(message => message.role === 'user')?.text.slice(0, 100) ?? '新会话'
+      const title = ai.sessionTitle || ai.messages.find(message => message.role === 'user')?.text.slice(0, 100) || '新会话'
       void save({ id: ai.sessionId, title, mode: ai.mode, reasoningEffort: ai.reasoningEffort, messages: ai.messages, activities: ai.activities, attachments: ai.attachments })
-        .then(ok => { if (!ok) this.set({ ai: { ...this.snap.ai, message: '会话保存失败；当前对话仍可继续。' } }) })
+        .then(ok => {
+          if (!ok) this.set({ ai: { ...this.snap.ai, message: '会话保存失败；当前对话仍可继续。' } })
+          else void this.refreshAiSessions()
+        })
         .catch(error => this.set({ ai: { ...this.snap.ai, message: `会话保存失败：${error instanceof Error ? error.message : String(error)}` } }))
     }, 250)
   }
@@ -776,31 +801,157 @@ export class EditorStore {
     if (!load) return
     const session = await load()
     if (session && this.snap.ai.messages.length === 0) this.applyAiSession(session)
-    await this.refreshAiSessions()
+    await Promise.all([this.refreshAiSessions(), this.refreshAiConsultations()])
   }
 
   async loadAiSession(id: string): Promise<void> {
     const load = this.ports.ai?.loadSession
     if (!load) return
+    if (this.snap.ai.busy || this.snap.ai.pendingApproval || this.snap.ai.consultBusy) {
+      this.set({ ai: { ...this.snap.ai, message: '请先完成或停止当前运行，再切换会话' } })
+      return
+    }
     const session = await load(id)
-    if (session) this.applyAiSession(session)
-    else this.set({ ai: { ...this.snap.ai, message: '会话不存在或已损坏' } })
+    if (session) {
+      this.applyAiSession(session)
+      await this.refreshAiConsultations()
+    } else this.set({ ai: { ...this.snap.ai, message: '会话不存在或已损坏' } })
   }
 
-  private applyAiSession(session: { id: string; mode: CopilotMode; reasoningEffort: CopilotEffort; messages: AiChatMessage[]; activities: AiActivity[]; attachments: CopilotAttachment[] }): void {
+  private applyAiSession(session: { id: string; title?: string; mode: CopilotMode; reasoningEffort: CopilotEffort; messages: AiChatMessage[]; activities: AiActivity[]; attachments: CopilotAttachment[] }): void {
     if (this.snap.ai.preview) this.ports.bus.rejectPreview?.(this.snap.ai.preview.previewId)
     this.aiMessageSequence = Math.max(this.aiMessageSequence, session.messages.length)
     this.set({ ai: {
-      ...this.snap.ai, sessionId: session.id, mode: session.mode, reasoningEffort: session.reasoningEffort,
+      ...this.snap.ai, sessionId: session.id,
+      sessionTitle: session.title ?? session.messages.find(message => message.role === 'user')?.text.slice(0, 100) ?? '新会话',
+      mode: session.mode, reasoningEffort: session.reasoningEffort,
       autoApply: session.mode === 'auto' || session.mode === 'develop', messages: session.messages,
       activities: session.activities, attachments: session.attachments, busy: false, currentRunId: null, streamingText: null,
-      pendingApproval: null, preview: null, candidateReport: null, currentPlan: null, message: null, agents: [],
+      pendingApproval: null, preview: null, candidateReport: null, currentPlan: null, message: null, agents: [], checkpoints: [], consultations: [], consultBusy: false,
     } })
   }
 
   async refreshAiSessions(): Promise<void> {
     const sessions = await this.ports.ai?.listSessions?.()
     if (sessions) this.set({ ai: { ...this.snap.ai, sessions } })
+  }
+
+  async refreshAiConsultations(): Promise<void> {
+    const sessionId = this.snap.ai.sessionId
+    const consultations = await this.ports.ai?.listConsultations?.(sessionId)
+    if (consultations && this.snap.ai.sessionId === sessionId) this.set({ ai: { ...this.snap.ai, consultations } })
+  }
+
+  async consultAiSession(toSessionId: string, query: string): Promise<AiConsultRecord | null> {
+    const consult = this.ports.ai?.consultSession
+    const clean = query.trim()
+    const ai = this.snap.ai
+    if (!consult || !clean || ai.consultBusy || ai.busy || ai.pendingApproval) return null
+    if (toSessionId === ai.sessionId) {
+      this.set({ ai: { ...this.snap.ai, message: '请选择另一个会话' } })
+      return null
+    }
+    this.set({ ai: { ...this.snap.ai, consultBusy: true, message: null } })
+    try {
+      if (this.ports.ai?.saveSession && !await this.ports.ai.saveSession({ id: ai.sessionId, title: ai.sessionTitle, mode: ai.mode, reasoningEffort: ai.reasoningEffort, messages: ai.messages, activities: ai.activities, attachments: ai.attachments })) {
+        throw new Error('来源会话保存失败')
+      }
+      const result = await consult({ fromSessionId: ai.sessionId, toSessionId, query: clean })
+      if (!result.ok) {
+        if (this.snap.ai.sessionId === ai.sessionId) this.set({ ai: { ...this.snap.ai, message: result.message } })
+        return null
+      }
+      await Promise.all([this.refreshAiConsultations(), this.refreshAiSessions()])
+      return result.consultation
+    } catch (error) {
+      if (this.snap.ai.sessionId === ai.sessionId) this.set({ ai: { ...this.snap.ai, message: `咨询未完成：${error instanceof Error ? error.message : String(error)}` } })
+      return null
+    } finally {
+      this.set({ ai: { ...this.snap.ai, consultBusy: false } })
+    }
+  }
+
+  async cancelAiConsultation(id: string): Promise<void> {
+    const consultation = await this.ports.ai?.cancelConsultation?.(id)
+    if (consultation) this.set({ ai: { ...this.snap.ai, consultations: this.snap.ai.consultations.map(item => item.id === id ? consultation : item) } })
+    await this.refreshAiConsultations()
+  }
+
+  async resumeAiConsultation(id: string): Promise<void> {
+    const resume = this.ports.ai?.respondConsultation
+    if (!resume || this.snap.ai.consultBusy) return
+    this.set({ ai: { ...this.snap.ai, consultBusy: true, message: null } })
+    try {
+      const consultation = await resume(id)
+      if (!consultation) this.set({ ai: { ...this.snap.ai, message: '咨询无法继续，请检查记录状态' } })
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: `咨询未完成：${error instanceof Error ? error.message : String(error)}` } })
+    } finally {
+      this.set({ ai: { ...this.snap.ai, consultBusy: false } })
+      await this.refreshAiConsultations()
+    }
+  }
+
+  async renameAiSession(id: string, title: string): Promise<boolean> {
+    const rename = this.ports.ai?.renameSession
+    const clean = title.trim()
+    if (!rename || !clean) return false
+    try {
+      if (!await rename(id, clean)) {
+        this.set({ ai: { ...this.snap.ai, message: '会话重命名失败' } })
+        return false
+      }
+      this.set({ ai: {
+        ...this.snap.ai,
+        ...(this.snap.ai.sessionId === id ? { sessionTitle: clean } : {}),
+        sessions: this.snap.ai.sessions.map(session => session.id === id ? { ...session, title: clean } : session),
+        message: null,
+      } })
+      await this.refreshAiSessions()
+      return true
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: `会话重命名失败：${error instanceof Error ? error.message : String(error)}` } })
+      return false
+    }
+  }
+
+  async setAiSessionPinned(id: string, pinned: boolean): Promise<boolean> {
+    const setPinned = this.ports.ai?.setSessionPinned
+    if (!setPinned) return false
+    try {
+      if (!await setPinned(id, pinned)) {
+        this.set({ ai: { ...this.snap.ai, message: '会话置顶状态保存失败' } })
+        return false
+      }
+      this.set({ ai: { ...this.snap.ai, sessions: this.snap.ai.sessions.map(session => session.id === id ? { ...session, pinned } : session), message: null } })
+      await this.refreshAiSessions()
+      return true
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: `会话置顶状态保存失败：${error instanceof Error ? error.message : String(error)}` } })
+      return false
+    }
+  }
+
+  async deleteAiSession(id: string): Promise<boolean> {
+    const remove = this.ports.ai?.deleteSession
+    if (!remove) return false
+    if (this.snap.ai.sessionId === id && (this.snap.ai.busy || this.snap.ai.pendingApproval || this.snap.ai.consultBusy)) {
+      this.set({ ai: { ...this.snap.ai, message: '当前会话仍在运行，停止后才能删除' } })
+      return false
+    }
+    try {
+      if (!await remove(id)) {
+        this.set({ ai: { ...this.snap.ai, message: '会话删除失败' } })
+        return false
+      }
+      if (this.snap.ai.sessionId === id) this.clearAiConversation()
+      else this.set({ ai: { ...this.snap.ai, sessions: this.snap.ai.sessions.filter(session => session.id !== id), message: null } })
+      await this.refreshAiSessions()
+      return true
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: `会话删除失败：${error instanceof Error ? error.message : String(error)}` } })
+      return false
+    }
   }
 
   async refreshAiCheckpoints(runId?: string): Promise<void> {
@@ -1237,11 +1388,15 @@ export class EditorStore {
   }
 
   clearAiConversation(): void {
+    if (this.snap.ai.busy || this.snap.ai.pendingApproval || this.snap.ai.consultBusy) {
+      this.set({ ai: { ...this.snap.ai, message: '请先完成或停止当前运行，再新建会话' } })
+      return
+    }
     const preview = this.snap.ai.preview
     if (preview) this.ports.bus.rejectPreview?.(preview.previewId)
     this.set({ ai: {
-      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], preview: null, candidateReport: null, currentPlan: null, pendingApproval: null,
-      busy: false, currentRunId: null, streamingText: null, message: null, sessionId: `session_${(this.ports.now ?? Date.now)()}`,
+      ...this.snap.ai, messages: [], activities: [], attachments: [], agents: [], checkpoints: [], consultations: [], preview: null, candidateReport: null, currentPlan: null, pendingApproval: null,
+      busy: false, currentRunId: null, streamingText: null, consultBusy: false, message: null, sessionId: `session_${(this.ports.now ?? Date.now)()}`, sessionTitle: '新会话',
     } })
   }
 

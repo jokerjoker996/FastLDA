@@ -18,6 +18,7 @@ import { createHarnessRuntime } from './harness/runtime'
 import { createWebSearch } from './web-search'
 import { importAttachments } from './harness/attachments'
 import { createSubagentCoordinator, type AgentRole, type SubagentCoordinator } from './harness/subagents'
+import { createConversationRuntime, type ConversationRuntime } from './harness/conversation-runtime'
 import type { AiService } from '@fastlda/ai'
 import type { HostToolRegistry } from './harness/host-tools'
 
@@ -64,6 +65,7 @@ export const mainModule: MainModule = {
     const sessionControllers = new Map<string, AbortController>()
     const eventQueue: HarnessRunEvent[] = []
     let agents: SubagentCoordinator | null = null
+    let conversations: ConversationRuntime | null = null
     let aiService: AiService | null = null
     const sendEvent = (event: HarnessRunEvent): void => {
       if (agents) {
@@ -102,12 +104,14 @@ export const mainModule: MainModule = {
     })
     const agentTools: HostToolRegistry = {
       refresh: agents.tools.refresh,
-      definitions: () => [...harness.tools.definitions(), ...agents!.tools.definitions()],
-      schemas: context => [...harness.tools.schemas(context), ...agents!.tools.schemas(context)],
+      definitions: () => [...harness.tools.definitions(), ...agents!.tools.definitions(), ...(conversations?.tools.definitions() ?? [])],
+      schemas: context => [...harness.tools.schemas(context), ...agents!.tools.schemas(context), ...(conversations?.tools.schemas(context) ?? [])],
       execute: (caller, name, args, context) => agents!.tools.permissionOf(name)
         ? agents!.tools.execute(caller, name, args, context)
-        : harness.tools.execute(caller, name, args, context),
-      permissionOf: name => agents!.tools.permissionOf(name) ?? harness.tools.permissionOf(name),
+        : conversations?.tools.permissionOf(name)
+          ? conversations.tools.execute(caller, name, args, context)
+          : harness.tools.execute(caller, name, args, context),
+      permissionOf: name => agents!.tools.permissionOf(name) ?? conversations?.tools.permissionOf(name) ?? harness.tools.permissionOf(name),
     }
     const module = await createMainAiModule({
       appDataDir: ctx.paths.userData,
@@ -124,6 +128,17 @@ export const mainModule: MainModule = {
       logSink: record => ctx.logger.debug('AI 运行记录', record),
     })
     aiService = module.service
+    conversations = await createConversationRuntime({
+      appDataDir: ctx.paths.userData,
+      sessions: harness.sessions,
+      approvals: { request: request => harness.requestApproval(request) },
+      disabledTools: () => disabledAgentTools,
+      emit: sendEvent,
+      runTurn: input => {
+        if (!aiService) throw new Error('E_AGENT_NOT_READY: 模型服务尚未完成初始化')
+        return aiService.runTurn(input)
+      },
+    })
     const register = (channel: (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS], handler: IpcHandler): void => {
       ctx.router.register(channel, async payload => {
         try { return await handler(payload) } catch (error) { return asError(error) }
@@ -172,7 +187,7 @@ export const mainModule: MainModule = {
           ...(typeof input.providerId === 'string' ? { providerId: input.providerId } : {}),
           mode: input.mode === 'plan' || input.mode === 'auto' || input.mode === 'develop' ? input.mode : 'approval',
           sessionId,
-          ...(input.reasoningEffort === null || ['none', 'low', 'high', 'max'].includes(String(input.reasoningEffort)) ? { reasoningEffort: input.reasoningEffort as null | 'none' | 'low' | 'high' | 'max' } : {}),
+          ...(input.reasoningEffort === null || ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(String(input.reasoningEffort)) ? { reasoningEffort: input.reasoningEffort as null | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' } : {}),
           ...(Array.isArray(input.enabledTools) ? { enabledTools: input.enabledTools.filter((name): name is string => typeof name === 'string') } : {}),
           ...(Array.isArray(input.history) ? { history: input.history.filter(item => asRecord(item) && (item.role === 'user' || item.role === 'assistant')).map(item => ({ role: item.role as 'user' | 'assistant', content: String(item.content ?? '') })) } : {}),
           signal: controller.signal,
@@ -183,7 +198,8 @@ export const mainModule: MainModule = {
     })
     register(IPC_CHANNELS.AI_CAPABILITIES, async () => {
       const capabilities = await harness.capabilities()
-      return { ...capabilities, tools: [...capabilities.tools, ...agents!.tools.definitions().map(tool => ({ name: tool.name, description: tool.description, permission: tool.permission, enabled: !disabledAgentTools.has(tool.name) }))] }
+      const additionalTools = [...agents!.tools.definitions(), ...conversations!.tools.definitions()]
+      return { ...capabilities, tools: [...capabilities.tools, ...additionalTools.map(tool => ({ name: tool.name, description: tool.description, permission: tool.permission, enabled: !disabledAgentTools.has(tool.name) }))] }
     })
     register(IPC_CHANNELS.AI_EVENTS, async () => ({ events: eventQueue.splice(0, eventQueue.length) }))
     register(IPC_CHANNELS.AI_NATIVE_RESPONSE, async payload => {
@@ -196,6 +212,27 @@ export const mainModule: MainModule = {
       if (input.action === 'list') return { sessions: await harness.sessions.list() }
       if (input.action === 'latest') return { session: await harness.sessions.latest() }
       if (input.action === 'load') return { session: await harness.sessions.load(typeof input.id === 'string' ? input.id : '') }
+      if (input.action === 'rename') return { session: await harness.sessions.rename(typeof input.id === 'string' ? input.id : '', typeof input.title === 'string' ? input.title : '') }
+      if (input.action === 'pin') return { session: await harness.sessions.setPinned(typeof input.id === 'string' ? input.id : '', input.pinned === true) }
+      if (input.action === 'duplicate') return { session: await harness.sessions.duplicate(typeof input.id === 'string' ? input.id : '', typeof input.newId === 'string' ? input.newId : '') }
+      if (input.action === 'delete') return { removed: await harness.sessions.remove(typeof input.id === 'string' ? input.id : '') }
+      if (input.action === 'consultations') return { consultations: await conversations!.bridge.list(typeof input.sessionId === 'string' ? input.sessionId : '') }
+      if (input.action === 'consult') {
+        const fromSessionId = typeof input.fromSessionId === 'string' ? input.fromSessionId.trim() : ''
+        const toSessionId = typeof input.toSessionId === 'string' ? input.toSessionId.trim() : ''
+        if (fromSessionId === toSessionId) throw new Error('E_CONSULT_SELF: 不能咨询当前会话自身')
+        if (!await harness.sessions.load(fromSessionId)) throw new Error('E_CONSULT_SOURCE_NOT_FOUND: 来源会话尚未保存')
+        const created = await conversations!.bridge.create({
+          fromSessionId, toSessionId, query: typeof input.query === 'string' ? input.query : '',
+          ...(typeof input.consultId === 'string' && input.consultId.trim() ? { id: input.consultId.trim() } : {}),
+        })
+        const consultation = await conversations!.bridge.respond(created.id)
+        sendEvent({ type: 'notice', aiRunId: `consult_${consultation.id}`, sessionId: fromSessionId, timestampMs: Date.now(), status: consultation.status === 'answered' ? 'ok' : 'error', summary: consultation.status === 'answered' ? '跨会话咨询已答复' : '跨会话咨询未成功', result: { consultation } })
+        sendEvent({ type: 'notice', aiRunId: `consult_${consultation.id}`, sessionId: toSessionId, timestampMs: Date.now(), status: consultation.status === 'answered' ? 'ok' : 'error', summary: '跨会话咨询状态已更新', result: { consultation } })
+        return { consultation }
+      }
+      if (input.action === 'respondConsultation') return { consultation: await conversations!.bridge.respond(typeof input.id === 'string' ? input.id : '') }
+      if (input.action === 'cancelConsultation') return { consultation: await conversations!.bridge.cancel(typeof input.id === 'string' ? input.id : '', '用户取消了咨询') }
       throw new Error('E_SESSION_ACTION: 未知会话动作')
     })
     register(IPC_CHANNELS.AI_CHECKPOINTS, async payload => {

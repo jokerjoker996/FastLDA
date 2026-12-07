@@ -91,6 +91,40 @@ describe('成功路径', () => {
     expect(fetchImpl.requests[0]?.body.thinking).toEqual({ type: 'enabled' })
   })
 
+  it('JSON Schema 缺省保持 strict=false，显式 true 才请求严格模式', async () => {
+    const fetchImpl = createScriptedFetch([{ body: okBody }, { body: okBody }])
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, additionalProperties: false }
+    const modelClient = client(fetchImpl)
+
+    await modelClient.chat({
+      profile: makeProfile(), messages: [{ role: 'user', content: 'default' }],
+      responseFormat: { name: 'default_schema', schema },
+    })
+    await modelClient.chat({
+      profile: makeProfile(), messages: [{ role: 'user', content: 'strict' }],
+      responseFormat: { name: 'strict_schema', schema, strict: true },
+    })
+
+    expect(fetchImpl.requests[0]?.body.response_format).toMatchObject({ json_schema: { strict: false } })
+    expect(fetchImpl.requests[1]?.body.response_format).toMatchObject({ json_schema: { strict: true } })
+  })
+
+  it('透传 prompt_tokens_details.cached_tokens，旧响应缺字段时为 null', async () => {
+    const cachedFetch = createScriptedFetch([{
+      body: {
+        ...okBody,
+        usage: { prompt_tokens: 20, completion_tokens: 8, prompt_tokens_details: { cached_tokens: 12 } },
+      },
+    }])
+    const cached = await client(cachedFetch).chat({ profile: makeProfile(), messages: [{ role: 'user', content: 'x' }] })
+    expect(cached.usage).toEqual({ promptTokens: 20, completionTokens: 8, cachedTokens: 12 })
+
+    const legacy = await client(createScriptedFetch([{ body: okBody }])).chat({
+      profile: makeProfile(), messages: [{ role: 'user', content: 'x' }],
+    })
+    expect(legacy.usage.cachedTokens).toBeNull()
+  })
+
   it('只有声明支持 tool_choice 时才发送该字段（Ollama 会被拒）', async () => {
     const fetchImpl = createScriptedFetch([{ body: okBody }])
     const profile = makeProfile({
@@ -227,11 +261,13 @@ describe('重试与探测', () => {
     expect(failure.errorCode).toBe('AI_E_AUTH')
   })
 
-  it('parseCompletion 容忍数组形式 content', () => {
+  it('parseCompletion 容忍数组 content，并区分实际响应模型与请求模型', () => {
     const parsed = parseCompletion(
-      JSON.stringify({ choices: [{ message: { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }, finish_reason: 'stop' }] }),
-      'test-model',
+      JSON.stringify({ model: 'step-5-response', choices: [{ message: { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }, finish_reason: 'stop' }] }),
+      'requested-model',
     )
     expect(parsed.content).toBe('ab')
+    expect(parsed.responseModel).toBe('step-5-response')
+    expect(parseCompletion(JSON.stringify(okBody), 'requested-model').responseModel).toBeNull()
   })
 })

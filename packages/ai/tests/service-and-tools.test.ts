@@ -300,6 +300,21 @@ describe('AI 服务：状态与配置', () => {
     expect(configFile.snapshot() ?? '').toContain('secret://')
   })
 
+  it('AAA: 跨会话无设计上下文不泄漏宿主部件，并保留实际响应模型', async () => {
+    // Arrange
+    const { service, fetchImpl } = await buildService({ script: [{ body: { ...completionBody('只读回答'), model: 'actual-response-model' } }] })
+    // Act
+    const turn = await service.runTurn({ text: '只读咨询；不要修改', mode: 'approval', sessionId: 'target', includeDesign: false, enabledTools: [] })
+    const request = fetchImpl.requests[0]?.body
+    const messages = JSON.stringify(request?.messages ?? [])
+    // Assert
+    expect(turn.ok).toBe(true)
+    expect(messages).toContain('只读咨询')
+    expect(messages).not.toContain('rot_000001')
+    expect(turn.model).toBe('qwen3:8b')
+    expect(turn.actualModel).toBe('actual-response-model')
+  })
+
   it('system prompt 列出注册表键并声明 design.* 红线', async () => {
     const { service } = await buildService()
     const prompt = service.buildSystemPrompt()

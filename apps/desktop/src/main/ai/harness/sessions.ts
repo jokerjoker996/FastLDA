@@ -1,19 +1,30 @@
 /** Copilot 会话持久化：仅保存可恢复数据，不恢复待审批或半成品运行。 */
 
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export interface CopilotSessionSummary { id: string; title: string; updatedAtMs: number; messageCount: number }
+export interface CopilotSessionSummary {
+  id: string
+  title: string
+  updatedAtMs: number
+  messageCount: number
+  pinned?: boolean
+  project?: string
+  task?: string
+}
 export interface CopilotSessionRecord {
   schema: 'fastlda.copilot.session/v1'
   id: string
   title: string
   updatedAtMs: number
   mode: 'plan' | 'approval' | 'auto' | 'develop'
-  reasoningEffort: 'none' | 'low' | 'high' | 'max' | null
+  reasoningEffort: 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
   messages: unknown[]
   activities: unknown[]
   attachments: unknown[]
+  pinned?: boolean
+  project?: string
+  task?: string
 }
 
 function safeId(value: string): string {
@@ -23,6 +34,9 @@ function safeId(value: string): string {
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
+function optionalLabel(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, 100) : undefined
+}
 function normalize(value: unknown): CopilotSessionRecord {
   const input = record(value)
   if (!input) throw new Error('E_SESSION_SCHEMA: 会话必须是对象')
@@ -31,15 +45,16 @@ function normalize(value: unknown): CopilotSessionRecord {
   const activities = Array.isArray(input.activities) ? input.activities.slice(-60) : []
   const attachments = Array.isArray(input.attachments) ? input.attachments.slice(-12) : []
   const first = record(messages[0])
-  const title = typeof input.title === 'string' && input.title.trim()
-    ? input.title.trim().slice(0, 100)
-    : typeof first?.text === 'string' ? first.text.slice(0, 100) : '新会话'
+  const title = optionalLabel(input.title) ?? (typeof first?.text === 'string' ? first.text.slice(0, 100) : '新会话')
   return {
     schema: 'fastlda.copilot.session/v1', id, title,
     updatedAtMs: typeof input.updatedAtMs === 'number' ? input.updatedAtMs : Date.now(),
     mode: input.mode === 'plan' || input.mode === 'auto' || input.mode === 'develop' ? input.mode : 'approval',
-    reasoningEffort: input.reasoningEffort === 'none' || input.reasoningEffort === 'low' || input.reasoningEffort === 'high' || input.reasoningEffort === 'max' ? input.reasoningEffort : null,
+    reasoningEffort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(String(input.reasoningEffort)) ? input.reasoningEffort as CopilotSessionRecord['reasoningEffort'] : null,
     messages, activities, attachments,
+    ...(input.pinned === true ? { pinned: true } : {}),
+    ...(optionalLabel(input.project) ? { project: optionalLabel(input.project) } : {}),
+    ...(optionalLabel(input.task) ? { task: optionalLabel(input.task) } : {}),
   }
 }
 
@@ -48,6 +63,10 @@ export interface SessionStore {
   load(id: string): Promise<CopilotSessionRecord | null>
   latest(): Promise<CopilotSessionRecord | null>
   list(): Promise<CopilotSessionSummary[]>
+  rename(id: string, title: string): Promise<CopilotSessionRecord>
+  setPinned(id: string, pinned: boolean): Promise<CopilotSessionRecord>
+  duplicate(id: string, newId: string): Promise<CopilotSessionRecord>
+  remove(id: string): Promise<boolean>
 }
 
 export async function createSessionStore(appDataDir: string): Promise<SessionStore> {
@@ -59,7 +78,7 @@ export async function createSessionStore(appDataDir: string): Promise<SessionSto
     await writeFile(temp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
     await rename(temp, path)
   }
-  return {
+  const store: SessionStore = {
     async save(value) {
       const session = normalize(value)
       session.updatedAtMs = Date.now()
@@ -73,9 +92,9 @@ export async function createSessionStore(appDataDir: string): Promise<SessionSto
       catch (error) { if ((error as { code?: string }).code === 'ENOENT') return null; throw error }
     },
     async latest() {
-      const self = this as SessionStore
-      const first = (await self.list())[0]
-      return first ? self.load(first.id) : null
+      const summaries = await store.list()
+      const latest = summaries.reduce<CopilotSessionSummary | null>((best, item) => !best || item.updatedAtMs > best.updatedAtMs ? item : best, null)
+      return latest ? store.load(latest.id) : null
     },
     async list() {
       const entries = await readdir(root, { withFileTypes: true })
@@ -84,10 +103,36 @@ export async function createSessionStore(appDataDir: string): Promise<SessionSto
         if (!entry.isFile() || !entry.name.endsWith('.json')) continue
         try {
           const session = normalize(JSON.parse(await readFile(join(root, entry.name), 'utf8')))
-          summaries.push({ id: session.id, title: session.title, updatedAtMs: session.updatedAtMs, messageCount: session.messages.length })
+          summaries.push({
+            id: session.id, title: session.title, updatedAtMs: session.updatedAtMs, messageCount: session.messages.length,
+            ...(session.pinned ? { pinned: true } : {}), ...(session.project ? { project: session.project } : {}), ...(session.task ? { task: session.task } : {}),
+          })
         } catch { /* 损坏会话不计入可恢复清单。 */ }
       }
-      return summaries.sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 100)
+      return summaries.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || b.updatedAtMs - a.updatedAtMs).slice(0, 100)
+    },
+    async rename(id, title) {
+      const clean = optionalLabel(title)
+      if (!clean) throw new Error('E_SESSION_TITLE: 会话名称不能为空')
+      const current = await store.load(id)
+      if (!current) throw new Error('E_SESSION_NOT_FOUND: 会话不存在')
+      return store.save({ ...current, title: clean })
+    },
+    async setPinned(id, pinned) {
+      const current = await store.load(id)
+      if (!current) throw new Error('E_SESSION_NOT_FOUND: 会话不存在')
+      return store.save({ ...current, pinned })
+    },
+    async duplicate(id, newId) {
+      const current = await store.load(id)
+      if (!current) throw new Error('E_SESSION_NOT_FOUND: 会话不存在')
+      if (await store.load(newId)) throw new Error('E_SESSION_EXISTS: 目标会话 ID 已存在')
+      return store.save({ ...current, id: safeId(newId), title: `${current.title} 副本`.slice(0, 100) })
+    },
+    async remove(id) {
+      try { await unlink(pathOf(id)); return true }
+      catch (error) { if ((error as { code?: string }).code === 'ENOENT') return false; throw error }
     },
   }
+  return store
 }

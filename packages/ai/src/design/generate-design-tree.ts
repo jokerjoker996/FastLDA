@@ -8,11 +8,11 @@ import {
   type CandidateIssue,
 } from '@fastlda/io'
 import { asAiError } from '../errors'
-import type { AiPlanIssue, ChatCompletionResult, ChatMessage } from '../types'
+import type { AiPlanIssue, ChatCompletionResult, ChatMessage, JsonSchemaResponseFormat } from '../types'
 
 export interface DesignTreeChatRequest {
   messages: ChatMessage[]
-  responseFormat?: { name: string; schema: Record<string, unknown> }
+  responseFormat?: JsonSchemaResponseFormat
 }
 
 export interface GenerateDesignTreeInput {
@@ -49,7 +49,10 @@ export async function generateDesignTree(input: GenerateDesignTreeInput): Promis
   const request = async (messages: ChatMessage[]): Promise<ChatCompletionResult> => {
     if (jsonSchemaAvailable) {
       try {
-        return await input.chat({ messages, responseFormat: { name: 'fastlda_design_tree_gen', schema: schemaInfo.schema } })
+        return await input.chat({
+          messages,
+          responseFormat: { name: 'fastlda_design_tree_gen', schema: schemaInfo.schema, strict: true },
+        })
       } catch (error) {
         const aiError = asAiError(error, 'AI_E_SERVER')
         if (aiError.code !== 'AI_E_CAPABILITY_MISSING' || aiError.detail.hintKey !== 'help.ai.capability.jsonSchema') throw error

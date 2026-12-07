@@ -7,7 +7,7 @@ const valid = {
   acceptance: [{ check: 'component_count', type: 'body', equals: 1 }],
 }
 function response(content: string): ChatCompletionResult {
-  return { content, toolCalls: [], finishReason: 'stop', status: 200, latencyMs: 1, usage: { promptTokens: 1, completionTokens: 1 }, requestShape: { sentTools: false, sentToolChoice: 'none', sentJsonSchema: false, sentImage: false } }
+  return { content, toolCalls: [], finishReason: 'stop', status: 200, latencyMs: 1, usage: { promptTokens: 1, completionTokens: 1, cachedTokens: null }, requestShape: { sentTools: false, sentToolChoice: 'none', sentJsonSchema: false, sentImage: false } }
 }
 function input(chat: (request: DesignTreeChatRequest) => Promise<ChatCompletionResult>, repairAttempts = 1) {
   return { chat, messages: [], sessionId: 'offline-session', appVersion: '1.0.0-test', baseRevision: 0, repairAttempts }
@@ -31,6 +31,8 @@ describe('LLM 生成树模型通道 · AAA', () => {
     expect(requests).toHaveLength(2)
     expect(requests[0]?.responseFormat?.name).toBe('fastlda_design_tree_gen')
     expect(requests[0]?.responseFormat?.schema).toMatchObject({ additionalProperties: false })
+    expect(requests[0]?.responseFormat?.strict).toBe(true)
+    expect(requests[1]?.responseFormat?.strict).toBe(true)
     const repair = requests[1]?.messages.at(-1)?.content
     expect(typeof repair).toBe('string')
     expect(repair).toContain('PARAM_UNKNOWN')
@@ -38,21 +40,26 @@ describe('LLM 生成树模型通道 · AAA', () => {
     expect(repair).toContain('repairSchemaVersion')
   })
 
-  it('AAA: 服务端拒绝 response_format 时回退纯文本，本地权威校验不放宽', async () => {
+  it('AAA: 服务端拒绝严格 response_format 时回退纯文本，本地权威校验不放宽', async () => {
     // Arrange
     const requests: DesignTreeChatRequest[] = []
     // Act
     const result = await generateDesignTree(input(async request => {
       requests.push(request)
-      if (request.responseFormat) throw new AiError('AI_E_CAPABILITY_MISSING', '不支持 json_schema', { hintKey: 'help.ai.capability.jsonSchema' })
+      if (request.responseFormat) throw new AiError('AI_E_CAPABILITY_MISSING', '不支持 json_schema.strict', { hintKey: 'help.ai.capability.jsonSchema' })
       return response(`说明文字\n\`\`\`json\n${JSON.stringify(valid)}\n\`\`\``)
     }))
     // Assert
     expect(result.ok).toBe(true)
     expect(requests).toHaveLength(2)
-    expect(requests[0]?.responseFormat).toBeDefined()
+    expect(requests[0]?.responseFormat?.strict).toBe(true)
     expect(requests[1]?.responseFormat).toBeUndefined()
     expect(result.repairAttemptsUsed).toBe(0)
+  })
+
+  it('AAA: 非能力缺失错误原样抛出，不借回退吞错', async () => {
+    const failure = new AiError('AI_E_AUTH', '密钥无效')
+    await expect(generateDesignTree(input(async () => { throw failure }))).rejects.toBe(failure)
   })
 
   it('AAA: 修复仍非法或需求失败时不产生可通过候选', async () => {

@@ -122,6 +122,11 @@ node scripts/build-manifest.mjs             # 生成 dist/build-manifest.json �
 | `fastlda:io.verifyFiles` / `.validateDesign` | 交换校验 | 格式级回读校验 / 几何校验 |
 | `fastlda:ai.status` / `.setCredential` / `.clearCredential` | AI接入 | 密钥只在主进程，**只回布尔与模型名** |
 | `fastlda:ai.suggestCommands` | AI接入 | 返回**命令数据**，由渲染进程走统一命令系统提交 |
+| `fastlda:ai.session` | AI接入 | `save/list/latest/load`；`rename/pin/duplicate/delete` 管理；`consult/consultations/respondConsultation/cancelConsultation` 提供可信来源、持久化的跨会话咨询 |
+| `fastlda:ai.capabilities` / `.setExtension` | AI接入 | 工具、技能、插件、会话工具统一启停；关闭咨询工具只禁止模型主动调用，不删除既有记录 |
+| `fastlda:ai.agents` / `.approve` / `.cancel` | AI接入 | 子任务、一次性审批与取消；跨会话目标回合默认只读，不自动接受设计预览 |
+
+跨会话咨询不新增 IPC 通道，使用 `fastlda:ai.session` 的显式 action。模型工具只看到 `sessions.list` / `sessions.consult`；`fromSessionId` 与 `consultDepth` 仅由主进程上下文提供，模型参数中的同名字段无效。记录存放于 `copilot/consultations/`，单会话最多 100 条；问题、答复、历史、转发深度与目标并发均有界。刷新只恢复记录，活动记录必须由用户显式继续。
 
 ### 5.1 导出通道的载荷形状（**容易踩错，单独写清**）
 

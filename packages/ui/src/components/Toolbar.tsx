@@ -103,9 +103,15 @@ export function Toolbar({ onFitView, onNewFromTemplate }: ToolbarProps): ReactNo
       <Btn
         label="Copilot"
         tone="accent"
-        active={snap.panels.aiOpen}
+        active={snap.panels.aiOpen && !snap.panels.agentWorkspaceOpen}
         title="Copilot 设计助手 Ctrl+K"
         onClick={() => store.setPanels({ aiOpen: !snap.panels.aiOpen })}
+      />
+      <Btn
+        label="Agent 工作台"
+        active={snap.panels.agentWorkspaceOpen}
+        title={snap.panels.agentWorkspaceOpen ? '返回设计，保留当前会话' : '打开全页 Agent 会话工作台'}
+        onClick={() => snap.panels.agentWorkspaceOpen ? store.closeAgentWorkspace() : store.openAgentWorkspace()}
       />
       <Btn label="帮助" title="帮助 F1" onClick={() => store.toggleHelp(null)} />
 

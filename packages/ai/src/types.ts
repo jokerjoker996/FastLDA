@@ -332,6 +332,9 @@ export interface ProviderAuth {
   headerName?: string
 }
 
+/** `none` 保留给旧服务；Step 5 使用 low/medium/high/xhigh/max。 */
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 export interface ProviderParams {
   temperature: number
   topP: number | null
@@ -339,7 +342,7 @@ export interface ProviderParams {
   timeoutMs: number
   maxRetries: number
   parallelToolCalls: boolean
-  reasoningEffort: 'none' | 'low' | 'high' | 'max' | null
+  reasoningEffort: ReasoningEffort | null
 }
 
 export interface ProviderTransport {
@@ -514,11 +517,27 @@ export interface ToolCallLike {
   function: { name: string; arguments: string }
 }
 
+export interface TokenUsage {
+  promptTokens: number | null
+  completionTokens: number | null
+  /** 对应 usage.prompt_tokens_details.cached_tokens；旧服务未返回时为 null。 */
+  cachedTokens: number | null
+}
+
+export interface JsonSchemaResponseFormat {
+  name: string
+  schema: Record<string, unknown>
+  /** 显式请求 json_schema.strict；缺省由客户端保持兼容值 false。 */
+  strict?: boolean
+}
+
 export interface ChatCompletionResult {
   content: string
   toolCalls: ToolCallLike[]
   finishReason: string | null
-  usage: { promptTokens: number | null; completionTokens: number | null }
+  /** 服务响应中的实际模型 ID；未返回时为 null，不能用请求模型冒充。 */
+  responseModel?: string | null
+  usage: TokenUsage
   status: number
   latencyMs: number
   /** 实际发出的请求形态（用于能力学习与日志），**不含**请求体与密钥 */
@@ -532,7 +551,7 @@ export interface ChatRequest {
   messages: ChatMessage[]
   tools?: ToolSchema[]
   toolChoice?: 'auto' | 'required' | 'none'
-  responseFormat?: { name: string; schema: Record<string, unknown> }
+  responseFormat?: JsonSchemaResponseFormat
   maxTokens?: number
   signal?: unknown
   /** 可选 SSE 增量正文；工具调用仍在完成后统一返回。 */
@@ -692,7 +711,10 @@ export interface AiTurnResult {
   status: AiTurnStatus
   aiRunId: string
   providerId?: string
+  /** 请求配置中的模型 ID。 */
   model?: string
+  /** 服务实际响应的模型 ID；缺失时为 null。 */
+  actualModel?: string | null
   mode?: 'tool_calls' | 'json_plan' | 'text_only'
   assistantText?: string
   /** 已由主进程编译与干跑的生成树原文；界面仍需重新校验并由用户接受。 */

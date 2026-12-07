@@ -161,7 +161,7 @@ export function completion(options: {
       function: { name: call.name, arguments: call.arguments },
     })),
     finishReason: 'stop',
-    usage: { promptTokens: 1, completionTokens: 1 },
+    usage: { promptTokens: 1, completionTokens: 1, cachedTokens: null },
     status: 200,
     latencyMs: 1,
     requestShape: { sentTools: false, sentToolChoice: 'none', sentJsonSchema: false, sentImage: false },

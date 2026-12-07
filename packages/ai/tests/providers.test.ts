@@ -116,6 +116,41 @@ describe('ProviderProfile', () => {
   })
 })
 
+describe('Step 5 推理档位与旧配置兼容', () => {
+  it('接受 low/medium/high/xhigh/max 五档，并保留旧服务 none', () => {
+    for (const reasoningEffort of ['low', 'medium', 'high', 'xhigh', 'max', 'none'] as const) {
+      const profile = makeProfile({ params: { ...makeProfile().params, reasoningEffort } })
+      expect(validateProviderProfile(profile)).toEqual({ ok: true, issues: [] })
+    }
+
+    const invalid = makeProfile({
+      params: { ...makeProfile().params, reasoningEffort: 'extreme' as 'high' },
+    })
+    const result = validateProviderProfile(invalid)
+    expect(result.ok).toBe(false)
+    expect(result.issues.map(issue => issue.path)).toContain('params.reasoningEffort')
+  })
+
+  it('读取没有 reasoningEffort 字段的旧配置，不要求重写原文件', async () => {
+    const legacy = makeProfile()
+    const legacyParams: Record<string, unknown> = { ...legacy.params }
+    delete legacyParams.reasoningEffort
+    const content = JSON.stringify({
+      schema: 'fastlda.ai.providers/v1',
+      defaultProviderId: legacy.id,
+      providers: [{ ...legacy, params: legacyParams }],
+    })
+    const file = createMemoryConfigFile(content)
+    const store = createProviderStore({ file, clock: createFakeClock(), ids: createFakeIds(), logger: silentLogger })
+
+    const profiles = await store.list()
+    expect(profiles).toHaveLength(1)
+    expect(profiles[0]?.params.reasoningEffort).toBeUndefined()
+    expect(store.isCorrupt()).toBe(false)
+    expect(file.snapshot()).toBe(content)
+  })
+})
+
 describe('ProviderStore', () => {
   it('增删改查 + 默认项 + 落盘内容不含密钥', async () => {
     const file = createMemoryConfigFile()

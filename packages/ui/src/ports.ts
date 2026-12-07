@@ -331,7 +331,7 @@ export interface AiPreviewLike {
 }
 
 export type CopilotMode = 'plan' | 'approval' | 'auto' | 'develop'
-export type CopilotEffort = 'none' | 'low' | 'high' | 'max' | null
+export type CopilotEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
 
 export interface CopilotAttachment {
   id: string
@@ -406,7 +406,29 @@ export interface AiCapabilities {
   disabledTools: string[]
 }
 
-export interface AiSessionSummary { id: string; title: string; updatedAtMs: number; messageCount: number }
+export interface AiConsultRecord {
+  schema: 'fastlda.conversation-consult/v1'
+  id: string
+  fromSessionId: string
+  toSessionId: string
+  query: string
+  status: 'pending' | 'running' | 'answered' | 'failed' | 'cancelled'
+  response: string | null
+  error: string | null
+  depth: number
+  createdAtMs: number
+  updatedAtMs: number
+}
+
+export interface AiSessionSummary {
+  id: string
+  title: string
+  updatedAtMs: number
+  messageCount: number
+  pinned?: boolean
+  project?: string
+  task?: string
+}
 export interface AiSessionData {
   id: string
   title?: string
@@ -480,6 +502,14 @@ export interface AiPort {
   saveSession?(session: AiSessionData): Promise<boolean>
   listSessions?(): Promise<AiSessionSummary[]>
   loadSession?(id?: string): Promise<AiSessionData | null>
+  renameSession?(id: string, title: string): Promise<boolean>
+  deleteSession?(id: string): Promise<boolean>
+  setSessionPinned?(id: string, pinned: boolean): Promise<boolean>
+  duplicateSession?(id: string): Promise<AiSessionSummary | null>
+  consultSession?(input: { fromSessionId: string; toSessionId: string; query: string; consultId?: string }): Promise<{ ok: true; consultation: AiConsultRecord } | { ok: false; message: string; code?: string }>
+  listConsultations?(sessionId: string): Promise<AiConsultRecord[]>
+  respondConsultation?(id: string): Promise<AiConsultRecord | null>
+  cancelConsultation?(id: string): Promise<AiConsultRecord | null>
   listCheckpoints?(runId?: string): Promise<AiCheckpointSummary[]>
   getCheckpoint?(id: string): Promise<AiCheckpointDetail | null>
   restoreCheckpoint?(input: { id?: string; runId?: string }, sessionId: string): Promise<{ ok: boolean; message?: string }>

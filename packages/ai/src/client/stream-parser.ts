@@ -1,11 +1,13 @@
 import { AiError } from '../errors'
-import type { ReadableBodyLike, ToolCallLike } from '../types'
+import type { ReadableBodyLike, TokenUsage, ToolCallLike } from '../types'
+import { readTokenUsage } from './usage'
 
 export interface StreamedCompletion {
   content: string
   toolCalls: ToolCallLike[]
   finishReason: string | null
-  usage: { promptTokens: number | null; completionTokens: number | null }
+  responseModel: string | null
+  usage: TokenUsage
 }
 
 /** OpenAI 兼容 SSE：正文增量与 tool_calls 分片分别聚合。 */
@@ -16,7 +18,8 @@ export async function readCompletionStream(body: ReadableBodyLike, onToken: (tex
   let content = ''
   let finishReason: string | null = null
   const calls = new Map<number, ToolCallLike>()
-  let usage: { promptTokens: number | null; completionTokens: number | null } = { promptTokens: null, completionTokens: null }
+  let responseModel: string | null = null
+  let usage = readTokenUsage(null)
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -35,12 +38,9 @@ export async function readCompletionStream(body: ReadableBodyLike, onToken: (tex
           try { parsed = JSON.parse(data) as Record<string, unknown> }
           catch (error) { throw new AiError('AI_E_BAD_RESPONSE', `流式响应包含非法 JSON：${error instanceof Error ? error.message : '未知解析错误'}`) }
           if (parsed.error) throw new AiError('AI_E_SERVER', '流式模型返回错误')
+          if (typeof parsed.model === 'string' && parsed.model.trim()) responseModel = parsed.model.trim()
           if (parsed.usage && typeof parsed.usage === 'object') {
-            const record = parsed.usage as Record<string, unknown>
-            usage = {
-              promptTokens: typeof record.prompt_tokens === 'number' ? record.prompt_tokens : null,
-              completionTokens: typeof record.completion_tokens === 'number' ? record.completion_tokens : null,
-            }
+            usage = readTokenUsage(parsed.usage)
           }
           const choices = Array.isArray(parsed.choices) ? parsed.choices : []
           for (const choiceValue of choices) {
@@ -72,6 +72,7 @@ export async function readCompletionStream(body: ReadableBodyLike, onToken: (tex
     content,
     toolCalls: [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([index, call]) => ({ ...call, id: call.id || `call_${index}` })),
     finishReason,
+    responseModel,
     usage,
   }
 }

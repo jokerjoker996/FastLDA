@@ -12,7 +12,7 @@ import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
 // 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
 // 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
 import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
-import type { AiAgentState, AiCapabilities, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import type { AiAgentState, AiCapabilities, AiConsultRecord, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
 import { prepareGlbExport, prepareStlExport } from './exchange'
 import { analyzeAttachments, type IncomingAttachmentLike } from './attachments'
 import type { CoreBackend } from './core'
@@ -494,6 +494,45 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       const result = await callBridge(api => api.ai.session(id ? { action: 'load', id } : { action: 'latest' }))
       const session = asRecord(result.ok ? result.value : null)?.session
       return session ? session as AiSessionData : null
+    },
+    async renameSession(id, title) {
+      const result = await callBridge(api => api.ai.session({ action: 'rename', id, title }))
+      return result.ok && Boolean(asRecord(result.value)?.session)
+    },
+    async deleteSession(id) {
+      const result = await callBridge(api => api.ai.session({ action: 'delete', id }))
+      return result.ok && asRecord(result.value)?.removed === true
+    },
+    async setSessionPinned(id, pinned) {
+      const result = await callBridge(api => api.ai.session({ action: 'pin', id, pinned }))
+      return result.ok && Boolean(asRecord(result.value)?.session)
+    },
+    async duplicateSession(id) {
+      const newId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      const result = await callBridge(api => api.ai.session({ action: 'duplicate', id, newId }))
+      const session = asRecord(result.ok ? result.value : null)?.session as AiSessionSummary | undefined
+      return session ? { id: session.id, title: session.title, updatedAtMs: session.updatedAtMs, messageCount: Array.isArray((session as unknown as AiSessionData).messages) ? (session as unknown as AiSessionData).messages.length : 0 } : null
+    },
+    async consultSession(input) {
+      const result = await callBridge(api => api.ai.session({ action: 'consult', ...input }))
+      const consultation = asRecord(result.ok ? result.value : null)?.consultation
+      if (consultation) return { ok: true, consultation: consultation as AiConsultRecord }
+      return { ok: false, message: result.ok ? '咨询响应格式无效' : result.message, code: result.ok ? 'E_CONSULT_MALFORMED' : result.code }
+    },
+    async listConsultations(sessionId) {
+      const result = await callBridge(api => api.ai.session({ action: 'consultations', sessionId }))
+      const consultations = asRecord(result.ok ? result.value : null)?.consultations
+      return Array.isArray(consultations) ? consultations as AiConsultRecord[] : []
+    },
+    async respondConsultation(id) {
+      const result = await callBridge(api => api.ai.session({ action: 'respondConsultation', id }))
+      const consultation = asRecord(result.ok ? result.value : null)?.consultation
+      return consultation ? consultation as AiConsultRecord : null
+    },
+    async cancelConsultation(id) {
+      const result = await callBridge(api => api.ai.session({ action: 'cancelConsultation', id }))
+      const consultation = asRecord(result.ok ? result.value : null)?.consultation
+      return consultation ? consultation as AiConsultRecord : null
     },
     async listCheckpoints(runId) {
       const result = await callBridge(api => api.ai.checkpoints({ action: 'list', ...(runId ? { runId } : {}) }))

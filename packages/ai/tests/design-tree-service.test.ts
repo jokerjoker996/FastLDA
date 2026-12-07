@@ -39,7 +39,7 @@ describe('空文档生成树服务集成 · AAA', () => {
     expect(gateway.previews).toHaveLength(0)
     expect(gateway.applied).toHaveLength(0)
     expect(fetchImpl.requests).toHaveLength(1)
-    expect(fetchImpl.requests[0]?.body.response_format).toMatchObject({ type: 'json_schema', json_schema: { name: 'fastlda_design_tree_gen' } })
+    expect(fetchImpl.requests[0]?.body.response_format).toMatchObject({ type: 'json_schema', json_schema: { name: 'fastlda_design_tree_gen', strict: true } })
     expect(result.assistantText).toContain('请检查视口与报告后确认')
   })
 })

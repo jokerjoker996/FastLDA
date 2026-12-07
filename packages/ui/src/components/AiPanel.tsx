@@ -4,6 +4,7 @@ import { Btn } from './common'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { AiSettings } from './AiSettings'
 import { AgentCards } from './AgentCards'
+import { ConsultationPanel } from './ConsultationPanel'
 import { DesignCandidateCard } from './DesignCandidateCard'
 import type { AiActivity, CopilotAttachment, CopilotMode } from '../ports'
 
@@ -15,13 +16,19 @@ const modes: { id: CopilotMode; label: string; title: string }[] = [
 ]
 const kindLabels: Record<string, string> = { airfoil: '翼型', planar: '轮廓', mesh: '网格', cad: 'CAD', project: '项目', document: '资料', code: '代码', unknown: '未知' }
 
-export function AiPanel(): ReactNode {
+export interface AiPanelProps {
+  presentation?: 'sidebar' | 'workspace'
+}
+
+export function AiPanel({ presentation = 'sidebar' }: AiPanelProps): ReactNode {
   const store = useEditorStore()
   const snap = useEditor()
   const preview = snap.ai.preview
+  const workspace = presentation === 'workspace'
   const conversationRef = useRef<HTMLDivElement | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [agentsOpen, setAgentsOpen] = useState(false)
+  const [consultOpen, setConsultOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [dropError, setDropError] = useState('')
   const configured = store.ports.ai?.isConfigured() ?? false
@@ -47,7 +54,7 @@ export function AiPanel(): ReactNode {
       onDragOver={event => { event.preventDefault(); setDragging(true) }}
       onDragLeave={event => { if (event.currentTarget === event.target) setDragging(false) }}
       onDrop={event => void drop(event)}
-      style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', overflow: 'hidden', borderTop: `1px solid ${COLORS.border}`, background: COLORS.panel }}
+      style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', overflow: 'hidden', borderTop: workspace ? 'none' : `1px solid ${COLORS.border}`, background: COLORS.panel }}
     >
       {settingsOpen ? <AiSettings onClose={() => setSettingsOpen(false)} /> : (
         <>
@@ -55,18 +62,16 @@ export function AiPanel(): ReactNode {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.md, minWidth: 0 }}>
                 <span aria-hidden="true" style={{ display: 'grid', placeItems: 'center', width: 25, height: 25, borderRadius: 8, background: COLORS.ai, color: '#fff', fontSize: 14 }}>✦</span>
-                <div style={{ font: FONT.panelTitle, color: COLORS.text, whiteSpace: 'nowrap' }}>FastLDA Copilot</div>
+                <span aria-label={configured ? '模型已配置' : '模型未配置'} title={configured ? '模型已配置' : '模型未配置'} style={{ width: 7, height: 7, borderRadius: 7, background: configured ? '#16855b' : COLORS.warning }} />
+                <div title={workspace ? snap.ai.sessionTitle : 'FastLDA Copilot'} style={{ font: FONT.panelTitle, color: COLORS.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{workspace ? snap.ai.sessionTitle : 'FastLDA Copilot'}</div>
               </div>
-              <div style={{ display: 'flex', gap: SPACE.xs }}>
-                <Btn label="新建" subtle title="清空当前会话与附件" onClick={() => store.clearAiConversation()} />
-                <Btn label={snap.ai.agents.length ? `协作 ${snap.ai.agents.length}` : '协作'} subtle active={agentsOpen} onClick={() => setAgentsOpen(!agentsOpen)} />
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: SPACE.xs }}>
+                {!workspace ? <Btn label="新建" subtle title="新建会话；运行或审批时需先停止" disabled={snap.ai.busy || snap.ai.consultBusy || Boolean(snap.ai.pendingApproval)} onClick={() => store.clearAiConversation()} /> : null}
+                <Btn label={snap.ai.agents.length ? `协作 ${snap.ai.agents.length}` : '协作'} subtle active={agentsOpen} onClick={() => { setAgentsOpen(!agentsOpen); setConsultOpen(false) }} />
+                <Btn label={snap.ai.consultations.length ? `咨询 ${snap.ai.consultations.length}` : '咨询'} subtle active={consultOpen} onClick={() => { setConsultOpen(!consultOpen); setAgentsOpen(false) }} />
                 <Btn label="设置" subtle onClick={() => setSettingsOpen(true)} />
-                <Btn label="收起" subtle onClick={() => store.setPanels({ aiOpen: false })} />
+                <Btn label={workspace ? '返回设计' : '收起'} subtle title={workspace ? '返回设计，保留当前会话、审批与设计预览' : '收起 Copilot'} onClick={() => workspace ? store.closeAgentWorkspace() : store.setPanels({ aiOpen: false })} />
               </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, marginTop: SPACE.sm, color: COLORS.textDim, font: FONT.aux }}>
-              <span style={{ width: 7, height: 7, borderRadius: 7, background: configured ? '#16855b' : COLORS.warning }} />
-              {configured ? '已连接' : '未配置'}
             </div>
           </header>
 
@@ -76,15 +81,16 @@ export function AiPanel(): ReactNode {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: SPACE.sm, marginTop: SPACE.sm }}>
               <select aria-label="思考档位" title="按回合覆盖模型思考档位" value={snap.ai.reasoningEffort ?? ''} onChange={event => store.setAiOptions({ reasoningEffort: (event.target.value || null) as never })} style={{ flex: '0 0 auto', border: `1px solid ${COLORS.border}`, borderRadius: 5, background: COLORS.panel, color: COLORS.textDim, font: FONT.aux, padding: '3px 5px' }}>
-                <option value="">默认思考</option><option value="none">关闭思考</option><option value="low">低</option><option value="high">高</option><option value="max">最高</option>
+                <option value="">默认思考</option><option value="none">关闭思考</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">超高</option><option value="max">最高</option>
               </select>
             </div>
           </div>
 
           {agentsOpen ? <AgentCards agents={snap.ai.agents} onLaunch={role => void store.launchAiAgent(role)} onPost={(to, body) => void store.postAiAgent(to, body)} onCancel={id => void store.cancelAiAgent(id)} /> : null}
+          {consultOpen ? <ConsultationPanel onClose={() => setConsultOpen(false)} /> : null}
           <div className="copilot-scroll" ref={conversationRef} aria-label="对话与运行记录" style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md, minHeight: 0, flex: '1 1 auto', overflowY: 'auto', padding: SPACE.lg }}>
             <style>{`.copilot-scroll > * { flex-shrink: 0; }`}</style>
-            {snap.ai.messages.length === 0 && snap.ai.attachments.length === 0 ? <Welcome onChoose={prompt => store.setAiPrompt(prompt)} /> : null}
+            {snap.ai.messages.length === 0 && snap.ai.attachments.length === 0 && snap.ai.consultations.length === 0 ? <Welcome /> : null}
             {snap.ai.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} onPreview={() => store.previewAiAttachment(attachment.id)} onRemove={() => store.removeAiAttachment(attachment.id)} />)}
             {snap.ai.messages.map(message => (
               <article key={message.id} style={{ alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '94%', padding: `${SPACE.md}px ${SPACE.lg}px`, borderRadius: message.role === 'user' ? '10px 10px 2px 10px' : '2px 10px 10px 10px', background: message.role === 'user' ? COLORS.accentDim : COLORS.panelAlt, border: `1px solid ${message.role === 'user' ? '#c7dbff' : COLORS.border}`, color: COLORS.text, font: FONT.body, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -131,9 +137,9 @@ export function AiPanel(): ReactNode {
   )
 }
 
-function Welcome({ onChoose }: { onChoose: (prompt: string) => void }): ReactNode {
-  const suggestions = ['分析当前构型并指出缺失参数', '导入翼型并配置到主翼', '为这个工作区开发并测试一个插件']
-  return <div style={{ padding: `${SPACE.xl}px ${SPACE.sm}px`, textAlign: 'center' }}><div style={{ font: FONT.title, color: COLORS.text }}>从证据开始，而不是从猜测开始</div><p style={{ font: FONT.body, color: COLORS.textDim, lineHeight: 1.7 }}>可读取设计、运行受控工具、安装技能与插件，也能解析附件并生成可撤销的修改。</p><div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>{suggestions.map(text => <button key={text} type="button" onClick={() => onChoose(text)} style={{ border: `1px solid ${COLORS.border}`, borderRadius: 7, background: COLORS.panel, color: COLORS.textDim, padding: SPACE.md, font: FONT.body, cursor: 'pointer' }}>{text}</button>)}</div></div>
+function Welcome(): ReactNode {
+  const store = useEditorStore()
+  return <div style={{ padding: `${SPACE.xl}px ${SPACE.sm}px`, textAlign: 'center' }}><div style={{ font: FONT.title, color: COLORS.text }}>开始一个设计任务</div><div style={{ marginTop: SPACE.sm }}><Btn label="使用说明" subtle onClick={() => store.toggleHelp('help/ai/workspace')} /></div></div>
 }
 
 function ActivityCard({ activity }: { activity: AiActivity }): ReactNode {

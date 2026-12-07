@@ -78,3 +78,30 @@ describe('检查点与统一差异 · AAA', () => {
     expect((await checkpoints.list('run_restore')).length).toBe(1)
   })
 })
+
+
+describe('会话管理 · AAA', () => {
+  it('AAA: 置顶排序、重命名、复制、删除和 Step 5 档位都能跨实例恢复', async () => {
+    // Arrange
+    const base = await root()
+    const store = await createSessionStore(base)
+    await store.save({ id: 'session_a', title: '普通任务', mode: 'approval', messages: [{ role: 'user', text: 'A' }], activities: [], attachments: [] })
+    await store.save({ id: 'session_b', title: '复杂任务', mode: 'develop', reasoningEffort: 'xhigh', project: '低空研究', task: '构型评估', messages: [{ role: 'user', text: 'B' }], activities: [], attachments: [] })
+    // Act
+    await store.rename('session_a', '已命名任务')
+    await store.setPinned('session_a', true)
+    const duplicate = await store.duplicate('session_b', 'session_b_copy')
+    const reopened = await createSessionStore(base)
+    const list = await reopened.list()
+    // Assert
+    expect(list[0]).toMatchObject({ id: 'session_a', title: '已命名任务', pinned: true })
+    expect(list.find(item => item.id === 'session_b')).toMatchObject({ project: '低空研究', task: '构型评估' })
+    expect(duplicate.messages).toHaveLength(1)
+    expect(duplicate.id).toBe('session_b_copy')
+    expect(duplicate.reasoningEffort).toBe('xhigh')
+    expect((await reopened.load('session_b'))?.title).toBe('复杂任务')
+    expect(await reopened.remove('session_b_copy')).toBe(true)
+    expect(await reopened.load('session_b_copy')).toBeNull()
+    await expect(reopened.remove('session_b_copy')).resolves.toBe(false)
+  })
+})

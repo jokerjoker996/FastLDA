@@ -95,6 +95,8 @@ export interface RunTurnInput extends Partial<HarnessRunOptions> {
   text: string
   providerId?: string
   selection?: ComponentId[]
+  /** false 用于跨会话只读咨询：不读取或附带宿主当前设计。缺省保持原有行为。 */
+  includeDesign?: boolean
   /** 已采集的视口图像（renderer 采集；主进程只做"是否允许"的判断） */
   view?: AiContextView
   /** 用户当次是否同意发送图像（与 `ui.imageSendingAllowed` 同时为真才发送） */
@@ -255,6 +257,14 @@ export function createAiService(options: AiServiceOptions): AiService {
   }
 
   function sourceFromLookup(input: RunTurnInput): DesignContextSource {
+    if (input.includeDesign === false) {
+      return {
+        revision: 0,
+        units: { length: 'mm', angle: 'deg' },
+        axes: { forward: '+X', right: '+Y', up: '+Z' },
+        selection: [], components: [], relations: [], availableRules: [], recentOperations: [],
+      }
+    }
     const components = lookup.listComponents();
     const selection = input.selection ?? lookup.getSelection();
     return {
@@ -448,6 +458,7 @@ export function createAiService(options: AiServiceOptions): AiService {
       mode: normalizeHarnessMode(input.mode),
       sessionId: input.sessionId?.trim() || 'default',
       ...(input.agentId ? { agentId: input.agentId } : {}),
+      ...(input.consultDepth !== undefined ? { consultDepth: input.consultDepth } : {}),
       ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(input.enabledTools === undefined ? {} : { enabledTools: [...input.enabledTools] }),
     }
@@ -566,18 +577,20 @@ export function createAiService(options: AiServiceOptions): AiService {
       { role: 'user', content: buildUserContent(context, modelText) as ChatMessage['content'] },
     ];
 
+    const generation: GenerateArgs = {
+      aiRunId,
+      profile,
+      apiKey: null,
+      mode,
+      conversation,
+      messages,
+      context,
+      startedAt,
+      toolContext,
+      telemetry: { actualModel: null },
+    }
     const callModel = async (apiKey: string | null): Promise<AiTurnResult> =>
-      generate({
-        aiRunId,
-        profile,
-        apiKey,
-        mode,
-        conversation,
-        messages,
-        context,
-        startedAt,
-        toolContext,
-      });
+      generate({ ...generation, apiKey });
 
     try {
       const result =
@@ -591,12 +604,13 @@ export function createAiService(options: AiServiceOptions): AiService {
         status: result.status,
         revision: context.revision,
         previewId: result.previewId,
+        actualModel: generation.telemetry.actualModel,
         latencyMs: clock.now() - startedAt,
         issueCodes: (result.issues ?? []).map((issue) => issue.code).slice(0, 8),
       });
-      let finalResult = result
+      let finalResult = { ...result, actualModel: generation.telemetry.actualModel }
       if (searchNotice && result.assistantText) {
-        finalResult = { ...result, assistantText: `${searchNotice}\n\n${result.assistantText}` }
+        finalResult = { ...finalResult, assistantText: `${searchNotice}\n\n${result.assistantText}` }
       }
       if (sources.length > 0 && finalResult.assistantText) {
         const sourceText = sources.map((item, index) => `${index + 1}. ${item.title}\n${item.url}`).join('\n')
@@ -607,6 +621,9 @@ export function createAiService(options: AiServiceOptions): AiService {
         status: finalResult.ok ? 'ok' : 'error',
         summary: finalResult.intent ?? finalResult.assistantText?.slice(0, 300),
         ...(finalResult.degraded ? { error: finalResult.degraded } : {}),
+        requestedModel: profile.model,
+        actualModel: generation.telemetry.actualModel,
+        reasoningEffort: profile.params.reasoningEffort,
         latencyMs: clock.now() - startedAt,
       })
       return finalResult;
@@ -637,6 +654,7 @@ export function createAiService(options: AiServiceOptions): AiService {
         aiRunId,
         providerId: profile.id,
         model: profile.model,
+        actualModel: generation.telemetry.actualModel,
         mode,
         repairAttemptsUsed: 0,
         degraded,
@@ -654,6 +672,7 @@ export function createAiService(options: AiServiceOptions): AiService {
     context: AiContext
     startedAt: number
     toolContext: HarnessToolContext
+    telemetry: { actualModel: string | null }
   }
 
   async function generate(args: GenerateArgs): Promise<AiTurnResult> {
@@ -669,7 +688,7 @@ export function createAiService(options: AiServiceOptions): AiService {
     }
     const chat = async (overrides: ChatOverrides): Promise<Awaited<ReturnType<ModelClient['chat']>>> => {
       const requestProfile = overrides.profile ?? profile
-      emit('model.started', aiRunId, { sessionId: toolContext.sessionId, status: 'running', message: requestProfile.model })
+      emit('model.started', aiRunId, { sessionId: toolContext.sessionId, status: 'running', message: requestProfile.model, requestedModel: requestProfile.model, reasoningEffort: requestProfile.params.reasoningEffort })
       const started = clock.now()
       const streamingRequested = Object.prototype.hasOwnProperty.call(overrides, 'onToken')
         ? overrides.onToken !== undefined
@@ -686,10 +705,14 @@ export function createAiService(options: AiServiceOptions): AiService {
           ...(onToken ? { onToken } : { onToken: undefined }),
           ...(toolContext.signal === undefined ? {} : { signal: toolContext.signal }),
         })
+        args.telemetry.actualModel = completion.responseModel ?? null
         emit('model.completed', aiRunId, {
           sessionId: toolContext.sessionId,
           status: 'ok',
           latencyMs: clock.now() - started,
+          requestedModel: requestProfile.model,
+          actualModel: completion.responseModel ?? null,
+          reasoningEffort: requestProfile.params.reasoningEffort,
           usage: completion.usage,
         })
         return completion

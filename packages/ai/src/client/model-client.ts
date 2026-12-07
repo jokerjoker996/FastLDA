@@ -30,12 +30,14 @@ import type {
   ClockPort,
   FetchLike,
   ProviderProfile,
+  ReasoningEffort,
   TimerPort,
   ToolCallLike,
   ToolSchema,
 } from '../types';
 import { providerForLog } from '../providers/provider-profile';
 import { readCompletionStream } from './stream-parser';
+import { readTokenUsage } from './usage';
 
 export interface ModelClient {
   chat(request: ChatRequest): Promise<ChatCompletionResult>
@@ -160,6 +162,8 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
         status: response.status,
         promptTokens: parsed.usage.promptTokens,
         completionTokens: parsed.usage.completionTokens,
+        cachedTokens: parsed.usage.cachedTokens,
+        responseModel: parsed.responseModel,
         toolCallCount: parsed.toolCalls.length,
       });
 
@@ -223,7 +227,7 @@ interface ChatRequestBody {
   tools?: ToolSchema[]
   tool_choice?: string
   parallel_tool_calls?: boolean
-  reasoning_effort?: 'none' | 'low' | 'high' | 'max'
+  reasoning_effort?: ReasoningEffort
   thinking?: { type: 'enabled' | 'disabled' }
   response_format?: { type: 'json_schema'; json_schema: { name: string; schema: Record<string, unknown>; strict: boolean } }
 }
@@ -261,8 +265,8 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
       json_schema: {
         name: request.responseFormat.name,
         schema: request.responseFormat.schema,
-        // 首版不强制 strict：本地后端对 strict 的支持差异大（04 §2.2a）
-        strict: false,
+        // 未显式要求时保持旧服务的非严格行为；严格模式由具体请求选择。
+        strict: request.responseFormat.strict ?? false,
       },
     };
   }
@@ -309,7 +313,8 @@ interface ParsedCompletion {
   content: string
   toolCalls: ToolCallLike[]
   finishReason: string | null
-  usage: { promptTokens: number | null; completionTokens: number | null }
+  responseModel: string | null
+  usage: ChatCompletionResult['usage']
 }
 
 export function parseCompletion(rawText: string, model: string): ParsedCompletion {
@@ -340,15 +345,12 @@ export function parseCompletion(rawText: string, model: string): ParsedCompletio
   const toolCalls = readToolCalls(message.tool_calls);
   const finishReason = typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
 
-  const usageRecord = (record.usage ?? {}) as Record<string, unknown>;
   return {
     content,
     toolCalls,
     finishReason,
-    usage: {
-      promptTokens: readNumber(usageRecord.prompt_tokens),
-      completionTokens: readNumber(usageRecord.completion_tokens),
-    },
+    responseModel: typeof record.model === 'string' && record.model.trim() ? record.model.trim() : null,
+    usage: readTokenUsage(record.usage),
   };
 }
 
@@ -387,8 +389,4 @@ function readToolCalls(value: unknown): ToolCallLike[] {
     });
   }
   return calls;
-}
-
-function readNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

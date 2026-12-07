@@ -281,8 +281,8 @@ export function validateProviderProfile(input: unknown): ProviderValidationResul
       push('params.parallelToolCalls', 'parallelToolCalls 必须是布尔值（默认 false）');
     }
     const effort = input.params.reasoningEffort;
-    if (effort !== null && effort !== undefined && !['none', 'low', 'high', 'max'].includes(String(effort))) {
-      push('params.reasoningEffort', 'reasoningEffort 必须是 none、low、high、max 或 null');
+    if (effort !== null && effort !== undefined && !['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(String(effort))) {
+      push('params.reasoningEffort', 'reasoningEffort 必须是 none、low、medium、high、xhigh、max 或 null');
     }
   }
 

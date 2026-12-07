@@ -16,6 +16,8 @@ export interface HarnessRunOptions {
   sessionId: string
   /** 仅由主进程协调器设置；来自渲染进程的字段一律忽略。 */
   agentId?: string
+  /** 跨会话咨询链深度；只由主进程沿真实调用链传递。 */
+  consultDepth?: number
   /** 缺省表示使用宿主当前启用清单；空数组表示不开放宿主工具。 */
   enabledTools?: string[]
 }
@@ -63,7 +65,10 @@ export interface HarnessRunEvent {
   error?: { code: string; message: string; hint?: string }
   approvalId?: string
   latencyMs?: number
-  usage?: { promptTokens: number | null; completionTokens: number | null }
+  requestedModel?: string
+  actualModel?: string | null
+  reasoningEffort?: HarnessEffort
+  usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
 }
 
 export type HarnessEventSink = (event: HarnessRunEvent) => void

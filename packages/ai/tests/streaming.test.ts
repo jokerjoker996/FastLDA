@@ -14,9 +14,10 @@ describe('SSE 与上下文压缩 · AAA', () => {
   it('AAA: 分片 SSE 聚合正文和 tool_calls，兼容 CRLF', async () => {
     // Arrange
     const chunks = [
-      'data: {"choices":[{"delta":{"content":"你"}}]}\r\n\r\n',
+      'data: {"model":"step-5-stream","choices":[{"delta":{"content":"你"}}]}\r\n\r\n',
       'data: {"choices":[{"delta":{"content":"好","tool_calls":[{"index":0,"id":"call_1","function":{"name":"design__","arguments":"{\\"a\\":"}}]}}]}\n\n',
-      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"get_state","arguments":"1}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"get_state","arguments":"1}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":6}}}\n\ndata: [DONE]\n\n',
     ]
     const tokens: string[] = []
     // Act
@@ -26,6 +27,8 @@ describe('SSE 与上下文压缩 · AAA', () => {
     expect(result.content).toBe('你好')
     expect(result.toolCalls[0]).toMatchObject({ id: 'call_1', function: { name: 'design__get_state', arguments: '{"a":1}' } })
     expect(result.finishReason).toBe('tool_calls')
+    expect(result.responseModel).toBe('step-5-stream')
+    expect(result.usage).toEqual({ promptTokens: 9, completionTokens: 2, cachedTokens: 6 })
   })
 
   it('AAA: 模型客户端在 onToken 存在时发送 stream=true', async () => {
