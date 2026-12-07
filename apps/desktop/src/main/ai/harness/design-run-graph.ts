@@ -138,7 +138,7 @@ function assertRefs(value: unknown, field: string): string[] {
 
 function assertDependencies(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error('E_DEPENDS_ON_INVALID: expected an array')
-  if (value.length > MAX_DEPENDENCIES) throw new Error('E_DEPENDS_ON_TOO_LARGE: maximum is ${MAX_DEPENDENCIES}')
+  if (value.length > MAX_DEPENDENCIES) throw new Error(`E_DEPENDS_ON_TOO_LARGE: maximum is ${MAX_DEPENDENCIES}`)
   return value.map((id) => assertNodeId(id, true))
 }
 
