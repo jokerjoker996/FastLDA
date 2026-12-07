@@ -128,6 +128,10 @@ node scripts/build-manifest.mjs             # 生成 dist/build-manifest.json �
 
 跨会话咨询不新增 IPC 通道，使用 `fastlda:ai.session` 的显式 action。模型工具只看到 `sessions.list` / `sessions.consult`；`fromSessionId` 与 `consultDepth` 仅由主进程上下文提供，模型参数中的同名字段无效。记录存放于 `copilot/consultations/`，单会话最多 100 条；问题、答复、历史、转发深度与目标并发均有界。刷新只恢复记录，活动记录必须由用户显式继续。
 
+`fastlda:ai.agents` 另支持 `action=evidence`，只返回当前 sessionId 的任务图与产物元数据，不返回产物正文。F01 数据位于 `copilot/evidence/artifacts/` 与 `copilot/evidence/graphs/`；跨会话用量位于 `copilot/consult-executions/`。图恢复、咨询恢复均不得自动重放副作用。
+
+模型费用按 `packages/ai/src/cost/model-cost.ts` 的唯一规则估算：实际响应模型优先，缓存未命中输入、缓存命中输入与输出分别计价；未知模型或非法计量拒绝估算。UI 显示的是公开按量参考值，不是科研账户账单。价格来源与验收见 `docs/upgrade/2026-12-07/07-F01-INTEGRATION-REPORT.md`。
+
 ### 5.1 导出通道的载荷形状（**容易踩错，单独写清**）
 
 `fastlda:io.exportBinary` 收的是**已经序列化好的字节**，不是设计文档。
