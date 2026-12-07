@@ -358,6 +358,12 @@ export interface AiActivity {
   summary: string
   detail?: string
   timestampMs: number
+  aiRunId?: string
+  requestedModel?: string
+  actualModel?: string | null
+  reasoningEffort?: CopilotEffort
+  usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
+  cost?: AiCostEstimate
 }
 
 export interface AiAgentState {
@@ -370,6 +376,65 @@ export interface AiAgentState {
   baseRevision?: number
   commands?: UiCommand[]
   messages?: string[]
+}
+
+export interface AiCostEstimate {
+  status: 'estimated' | 'partial' | 'unavailable'
+  currency: 'CNY'
+  model: string | null
+  modelBasis: 'actual' | 'requested'
+  pricingSource: string
+  pricingUrl: string
+  totalCny: number | null
+  uncachedInputCny: number | null
+  cachedInputCny: number | null
+  outputCny: number | null
+  reason: string | null
+}
+
+export interface AiEvidenceExecution {
+  runnerId: string
+  requestedModel: string | null
+  actualModel: string | null
+  reasoningEffort: CopilotEffort
+  modelCalls: number
+  usage: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null } | null
+  cost?: AiCostEstimate
+}
+
+export interface AiArtifactSummary {
+  id: string
+  kind: string
+  contentHash: string
+  sourceRevision: number
+  evidence: 'measured' | 'computed' | 'literature' | 'assumption' | 'missing'
+  parents: string[]
+  producer: { agentId: string; tool: string; toolVersion: string }
+  execution?: AiEvidenceExecution
+}
+
+export interface AiEvidenceNode {
+  id: string
+  role: 'mission' | 'concept' | 'modeling' | 'solver' | 'verifier' | 'optimizer'
+  status: 'pending' | 'ready' | 'running' | 'waiting-approval' | 'completed' | 'failed' | 'stale' | 'cancelled'
+  attempt: number
+  idempotencyKey: string
+  inputRefs: string[]
+  outputRefs: string[]
+  error: string | null
+  execution?: AiEvidenceExecution
+}
+
+export interface AiEvidenceGraph {
+  id: string
+  sessionId: string
+  revision: number
+  nodes: AiEvidenceNode[]
+}
+
+export interface AiEvidenceSnapshot {
+  graphs: AiEvidenceGraph[]
+  artifacts: AiArtifactSummary[]
 }
 
 export interface AiApprovalRequest {
@@ -396,6 +461,11 @@ export interface AiRunEvent {
   error?: { code: string; message: string; hint?: string }
   approvalId?: string
   latencyMs?: number
+  requestedModel?: string
+  actualModel?: string | null
+  reasoningEffort?: CopilotEffort
+  usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
+  cost?: AiCostEstimate
 }
 
 export interface AiCapabilities {
@@ -418,6 +488,7 @@ export interface AiConsultRecord {
   depth: number
   createdAtMs: number
   updatedAtMs: number
+  execution?: AiEvidenceExecution
 }
 
 export interface AiSessionSummary {
@@ -528,6 +599,7 @@ export interface AiPort {
   launchAgent?(role: AiAgentState['role'], task: string, sessionId: string, mode: CopilotMode): Promise<AiAgentState | null>
   postAgent?(to: string, body: string, sessionId: string): Promise<boolean>
   cancelAgent?(id: string): Promise<boolean>
+  getAgentEvidence?(sessionId: string): Promise<AiEvidenceSnapshot>
 }
 
 export type FileDialogResult =
