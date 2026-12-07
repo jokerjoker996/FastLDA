@@ -136,5 +136,6 @@ export interface FastLdaApi {
     plan<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     terminal<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
     agents<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
+    memory<T = unknown>(payload?: unknown): Promise<IpcEnvelope<T>>
   }
 }

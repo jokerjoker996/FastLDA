@@ -84,8 +84,7 @@ const api: FastLdaApi = {
     saveProject: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.DESIGN_SAVE_PROJECT, payload),
     openProject: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.DESIGN_OPEN_PROJECT, payload),
     autosave: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.DESIGN_AUTOSAVE, payload),
-    listRecovery: <T = unknown>(payload?: unknown) =>
-      call<T>(IPC_CHANNELS.DESIGN_LIST_RECOVERY, payload),
+    listRecovery: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.DESIGN_LIST_RECOVERY, payload),
     loadRecovery: <T = unknown>(payload?: unknown) =>
       call<T>(IPC_CHANNELS.DESIGN_LOAD_RECOVERY, payload),
     discardRecovery: <T = unknown>(payload?: unknown) =>
@@ -126,7 +125,8 @@ const api: FastLdaApi = {
     mcp: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_MCP, payload),
     plan: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_PLAN, payload),
     terminal: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_TERMINAL, payload),
-    agents: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_AGENTS, payload)
+    agents: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_AGENTS, payload),
+    memory: <T = unknown>(payload?: unknown) => call<T>(IPC_CHANNELS.AI_MEMORY, payload)
   }
 }
 
