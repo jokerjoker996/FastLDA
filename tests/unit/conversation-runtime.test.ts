@@ -60,7 +60,8 @@ describe('真实跨会话咨询组合 · AAA', () => {
     const sessions = await createSessionStore(base)
     await sessions.save({ id: 'source_a', title: '来源', mode: 'approval', reasoningEffort: null, messages: [], activities: [], attachments: [] })
     await sessions.save({ id: 'target_b', title: '目标', mode: 'approval', reasoningEffort: null, messages: [], activities: [], attachments: [] })
-    const runtime = await createConversationRuntime({ appDataDir: base, sessions, approvals: { request: async () => true }, emit: () => undefined,
+    const runtime = await createConversationRuntime({
+      appDataDir: base, sessions, approvals: { request: async () => true }, emit: () => undefined,
       runTurn: input => new Promise((resolve, reject) => {
         const signal = input.signal as AbortSignal
         const cancel = (): void => reject(new Error('AI_E_CANCELLED: 用户取消'))
@@ -89,7 +90,8 @@ describe('真实跨会话咨询组合 · AAA', () => {
     await sessions.save({ id: 'actual_target', title: '目标', mode: 'approval', reasoningEffort: null, messages: [], activities: [], attachments: [] })
     let runs = 0
     let approvals = 0
-    const runtime = await createConversationRuntime({ appDataDir: base, sessions, approvals: { request: async () => { approvals += 1; return true } }, emit: () => undefined,
+    const runtime = await createConversationRuntime({
+      appDataDir: base, sessions, approvals: { request: async () => { approvals += 1; return true } }, emit: () => undefined,
       runTurn: input => { runs += 1; return answer(input) },
     })
     const context = { aiRunId: 'run_tool', sessionId: 'actual_source', mode: 'approval' as const }
@@ -113,7 +115,8 @@ describe('真实跨会话咨询组合 · AAA', () => {
     const sessions = await createSessionStore(base)
     for (const id of ['session_a', 'session_b', 'session_c']) await sessions.save({ id, title: id, mode: 'approval', reasoningEffort: null, messages: [], activities: [], attachments: [] })
     let runs = 0
-    const runtime = await createConversationRuntime({ appDataDir: base, sessions, approvals: { request: async () => true }, emit: () => undefined,
+    const runtime = await createConversationRuntime({
+      appDataDir: base, sessions, approvals: { request: async () => true }, emit: () => undefined,
       runTurn: input => { runs += 1; return answer(input) },
     })
     // Act
