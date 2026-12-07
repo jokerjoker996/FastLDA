@@ -438,6 +438,36 @@ export interface AiEvidenceSnapshot {
   artifacts: AiArtifactSummary[]
 }
 
+export interface AiMemoryRecord {
+  schema: 'fastlda.agent-memory/v1'
+  id: string
+  kind: 'preference' | 'fact' | 'instruction' | 'episode'
+  text: string
+  tags: string[]
+  origin: 'user' | 'model' | 'summary'
+  verification: 'user-confirmed' | 'tool-verified' | 'unverified'
+  status: 'active' | 'archived'
+  importance: number
+  confidence: number
+  pinned: boolean
+  source: { sessionId: string; runId?: string }
+  contentHash: string
+  supersedes: string[]
+  redacted: boolean
+  createdAtMs: number
+  updatedAtMs: number
+  lastUsedAtMs: number
+  useCount: number
+  expiresAtMs: number | null
+}
+
+export interface AiMemorySettings {
+  enabled: boolean
+  includeEpisodes: boolean
+  maxContextRecords: number
+  maxContextChars: number
+}
+
 export interface AiApprovalRequest {
   approvalId: string
   aiRunId: string
@@ -601,6 +631,16 @@ export interface AiPort {
   postAgent?(to: string, body: string, sessionId: string): Promise<boolean>
   cancelAgent?(id: string): Promise<boolean>
   getAgentEvidence?(sessionId: string): Promise<AiEvidenceSnapshot>
+  listMemory?(includeArchived?: boolean): Promise<AiMemoryRecord[]>
+  searchMemory?(query: string): Promise<AiMemoryRecord[]>
+  rememberMemory?(input: { kind: AiMemoryRecord['kind']; text: string; tags?: string[]; sessionId: string; importance?: number; pinned?: boolean }): Promise<AiMemoryRecord | null>
+  updateMemory?(id: string, patch: { text?: string; tags?: string[] }): Promise<AiMemoryRecord | null>
+  setMemoryPinned?(id: string, pinned: boolean): Promise<AiMemoryRecord | null>
+  setMemoryArchived?(id: string, archived: boolean): Promise<AiMemoryRecord | null>
+  deleteMemory?(id: string): Promise<boolean>
+  getMemorySettings?(): Promise<AiMemorySettings>
+  updateMemorySettings?(patch: Partial<AiMemorySettings>): Promise<AiMemorySettings>
+  memoryStats?(): Promise<{ active: number; archived: number; corrupted: number }>
 }
 
 export type FileDialogResult =

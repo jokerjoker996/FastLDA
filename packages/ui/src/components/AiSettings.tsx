@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useEditor, useEditorStore } from '../hooks/useEditor'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { Btn } from './common'
+import { MemorySettings } from './MemorySettings'
 import type { AiCheckpointSummary, AiTerminalSession, McpServerState } from '../ports'
 
 const inputStyle: CSSProperties = {
@@ -10,9 +11,9 @@ const inputStyle: CSSProperties = {
   font: FONT.body, padding: `${SPACE.md}px`, minHeight: 30,
 }
 
-type Tab = 'model' | 'sessions' | 'changes' | 'tools' | 'skills' | 'plugins' | 'mcp' | 'terminal' | 'workspace'
+type Tab = 'model' | 'memory' | 'sessions' | 'changes' | 'tools' | 'skills' | 'plugins' | 'mcp' | 'terminal' | 'workspace'
 const tabs: { id: Tab; label: string }[] = [
-  { id: 'model', label: '模型' }, { id: 'sessions', label: '会话' }, { id: 'changes', label: '变更' },
+  { id: 'model', label: '模型' }, { id: 'memory', label: '记忆' }, { id: 'sessions', label: '会话' }, { id: 'changes', label: '变更' },
   { id: 'tools', label: '工具' }, { id: 'skills', label: '技能' }, { id: 'plugins', label: '插件' }, { id: 'mcp', label: 'MCP' }, { id: 'terminal', label: '终端' }, { id: 'workspace', label: '工作区' },
 ]
 
@@ -78,6 +79,8 @@ export function AiSettings({ onClose }: { onClose: () => void }): ReactNode {
             <Note text="思考档位在主面板按会话选择；服务不支持时会在活动轨迹中显示真实错误，不会静默改写结果。" />
           </div>
         ) : null}
+
+        {tab === 'memory' ? <MemorySettings /> : null}
 
         {tab === 'sessions' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm }}>
