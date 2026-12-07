@@ -119,6 +119,7 @@ export { createModelClient, parseCompletion } from './client/model-client';
 export { readCompletionStream } from './client/stream-parser';
 export type { StreamedCompletion } from './client/stream-parser';
 export type { ModelClient, ModelClientOptions, ProbeOutcome } from './client/model-client';
+export { estimateModelCost, MODEL_PRICE_TABLE } from './cost/model-cost';
 
 /* ── 上下文 ── */
 export {

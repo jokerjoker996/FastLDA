@@ -1,6 +1,6 @@
 /** Harness 的纯数据契约。这里不出现 Electron、Node、DOM 或环境全局。 */
 
-import type { ProviderParams } from '../types'
+import type { ModelCostEstimate, ProviderParams } from '../types'
 
 export type HarnessMode = 'plan' | 'approval' | 'auto' | 'develop'
 export type HarnessEffort = ProviderParams['reasoningEffort']
@@ -69,6 +69,7 @@ export interface HarnessRunEvent {
   actualModel?: string | null
   reasoningEffort?: HarnessEffort
   usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
+  cost?: ModelCostEstimate
 }
 
 export type HarnessEventSink = (event: HarnessRunEvent) => void
