@@ -1,8 +1,11 @@
 /** 跨会话咨询组合根：真实目标回合、受限历史、工具审批与双向可恢复记录。 */
 
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { AiService, HarnessEventSink, HarnessToolContext } from '@fastlda/ai'
 import { CONVERSATION_CONSULT_LIMITS, createConversationBridge } from './conversation-bridge'
-import type { ConversationBridge, ConversationConsultRunnerInput } from './conversation-bridge'
+import type { ConversationBridge, ConversationConsultRecord, ConversationConsultRunnerInput } from './conversation-bridge'
+import type { EvidenceExecution } from './evidence-types'
 import type { SessionStore, CopilotSessionRecord } from './sessions'
 import type { ApprovalBroker, HostToolRegistry } from './host-tools'
 
@@ -20,9 +23,16 @@ export interface ConversationRuntimeOptions {
   emit: HarnessEventSink
 }
 
+export interface ConversationConsultView extends ConversationConsultRecord {
+  execution?: EvidenceExecution
+}
+
 export interface ConversationRuntime {
   bridge: ConversationBridge
   tools: HostToolRegistry
+  get(id: string): Promise<ConversationConsultView | null>
+  list(sessionId: string): Promise<ConversationConsultView[]>
+  respond(id: string): Promise<ConversationConsultView>
 }
 
 type SessionMessage = { id: string; role: 'user' | 'assistant'; text: string; [key: string]: unknown }
@@ -55,7 +65,45 @@ function answerOf(result: Awaited<ReturnType<AiService['runTurn']>>): string {
   return answer
 }
 
+function executionOf(result: Awaited<ReturnType<AiService['runTurn']>>): EvidenceExecution {
+  return {
+    runnerId: result.aiRunId,
+    requestedModel: result.model ?? null,
+    actualModel: result.actualModel ?? null,
+    reasoningEffort: result.reasoningEffort ?? null,
+    modelCalls: result.modelCalls ?? 0,
+    usage: result.usage ?? null,
+    ...(result.cost ? { cost: result.cost } : {}),
+  }
+}
+
+function executionPath(root: string, id: string): string {
+  if (!/^[A-Za-z0-9_-]{2,100}$/.test(id)) throw new Error('E_CONSULT_ID: 咨询 id 不合法')
+  return join(root, `${id}.json`)
+}
+
+async function saveExecution(root: string, id: string, execution: EvidenceExecution): Promise<void> {
+  const path = executionPath(root, id)
+  const temp = `${path}.${Date.now()}.tmp`
+  await writeFile(temp, JSON.stringify({ schema: 'fastlda.conversation-execution/v1', consultId: id, execution }), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+  await rename(temp, path)
+}
+
+async function readExecution(root: string, id: string): Promise<EvidenceExecution | null> {
+  try {
+    const value = JSON.parse(await readFile(executionPath(root, id), 'utf8')) as { schema?: string; consultId?: string; execution?: EvidenceExecution }
+    if (value.schema !== 'fastlda.conversation-execution/v1' || value.consultId !== id || !value.execution) throw new Error('E_CONSULT_EXECUTION_CORRUPT: 咨询用量记录损坏')
+    return value.execution
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return null
+    if (error instanceof SyntaxError) throw new Error('E_CONSULT_EXECUTION_CORRUPT: 咨询用量记录损坏')
+    throw error
+  }
+}
+
 export async function createConversationRuntime(options: ConversationRuntimeOptions): Promise<ConversationRuntime> {
+  const executionRoot = join(options.appDataDir, 'copilot', 'consult-executions')
+  await mkdir(executionRoot, { recursive: true })
   let bridge: ConversationBridge
   const runner = async (input: ConversationConsultRunnerInput): Promise<string> => {
     const target = await options.sessions.load(input.sessionId)
@@ -77,10 +125,12 @@ export async function createConversationRuntime(options: ConversationRuntimeOpti
       signal: input.signal,
     })
     const response = answerOf(result)
+    const execution = executionOf(result)
+    await saveExecution(executionRoot, input.id, execution)
     await appendMessage(options.sessions, target.id, {
       id: `consult_${input.id}_response`, role: 'assistant', text: response,
       consultation: { id: input.id },
-      executor: { kind: 'model', providerId: result.providerId ?? null, requestedModel: result.model ?? null, model: result.actualModel ?? null },
+      executor: { kind: 'model', providerId: result.providerId ?? null, ...execution, model: result.actualModel ?? null },
       ...(result.commands?.length ? { pendingReview: '设计命令未创建或接受预览' } : {}),
     })
     return response
@@ -127,12 +177,28 @@ export async function createConversationRuntime(options: ConversationRuntimeOpti
           ...(typeof args.consultId === 'string' && args.consultId.trim() ? { id: args.consultId.trim() } : {}),
           ...(context.signal instanceof AbortSignal ? { signal: context.signal } : {}),
         })
-        return { ok: true, result: { consultation: await bridge.respond(created.id) } }
+        return { ok: true, result: { consultation: await respond(created.id) } }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         return { ok: false, code: message.match(/^(AI_E_[A-Z_]+|E_[A-Z_]+)/)?.[1] ?? 'E_CONSULT_FAILED', message: message.slice(0, 800) }
       }
     },
   }
-  return { bridge, tools }
+  async function get(id: string): Promise<ConversationConsultView | null> {
+    const record = await bridge.get(id)
+    if (!record) return null
+    const execution = await readExecution(executionRoot, id)
+    return execution ? { ...record, execution } : record
+  }
+  async function list(sessionId: string): Promise<ConversationConsultView[]> {
+    return Promise.all((await bridge.list(sessionId)).map(async record => {
+      const execution = await readExecution(executionRoot, record.id)
+      return execution ? { ...record, execution } : record
+    }))
+  }
+  async function respond(id: string): Promise<ConversationConsultView> {
+    const record = await bridge.respond(id)
+    return (await get(record.id)) ?? record
+  }
+  return { bridge, tools, get, list, respond }
 }
