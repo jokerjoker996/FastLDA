@@ -24,6 +24,8 @@ import type {
   AiCheckpointSummary,
   AiConsultRecord,
   AiEvidenceSnapshot,
+  AiMemoryRecord,
+  AiMemorySettings,
   AiPlanCard,
   AiSessionSummary,
   AeroAirfoilPolarData,
@@ -122,6 +124,8 @@ export interface AiState {
   mcpServers: McpServerState[]
   agents: AiAgentState[]
   evidence: AiEvidenceSnapshot
+  memories: AiMemoryRecord[]
+  memorySettings: AiMemorySettings
 }
 
 export interface EditorSnapshot {
@@ -234,7 +238,7 @@ export class EditorStore {
         busy: false, prompt: '', preview: null, candidateReport: null, currentPlan: null, message: null, messages: [],
         webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
         mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`, sessionTitle: '新会话',
-        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [], evidence: { graphs: [], artifacts: [] },
+        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [], evidence: { graphs: [], artifacts: [] }, memories: [], memorySettings: { enabled: true, includeEpisodes: true, maxContextRecords: 4, maxContextChars: 2500 },
       },
       canUndo: opts.ports.bus.canUndo?.() ?? false,
       canRedo: opts.ports.bus.canRedo?.() ?? false,
@@ -1005,6 +1009,79 @@ export class EditorStore {
       const messages = this.snap.ai.agents.find(item => item.id === agent.id)?.messages
       return messages ? { ...agent, messages } : agent
     }) } })
+  }
+
+  async refreshMemories(query = ''): Promise<void> {
+    const clean = query.trim()
+    const records = clean
+      ? await this.ports.ai?.searchMemory?.(clean)
+      : await this.ports.ai?.listMemory?.(true)
+    if (records) this.set({ ai: { ...this.snap.ai, memories: records } })
+  }
+
+  async rememberUserMemory(input: { kind: 'preference' | 'fact' | 'instruction'; text: string; tags?: string[] }): Promise<boolean> {
+    const remember = this.ports.ai?.rememberMemory
+    if (!remember) return false
+    try {
+      const record = await remember({ ...input, sessionId: this.snap.ai.sessionId, pinned: input.kind === 'instruction' })
+      if (!record) throw new Error('记忆保存失败')
+      await this.refreshMemories()
+      this.set({ ai: { ...this.snap.ai, message: null } })
+      return true
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: error instanceof Error ? error.message : String(error) } })
+      return false
+    }
+  }
+
+  async editUserMemory(id: string, text: string): Promise<boolean> {
+    const update = this.ports.ai?.updateMemory
+    if (!update) return false
+    try {
+      const record = await update(id, { text })
+      if (!record) throw new Error('记忆更新失败')
+      await this.refreshMemories()
+      return true
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: error instanceof Error ? error.message : String(error) } })
+      return false
+    }
+  }
+
+  async setMemoryPinned(id: string, pinned: boolean): Promise<void> {
+    const record = await this.ports.ai?.setMemoryPinned?.(id, pinned)
+    if (record) await this.refreshMemories()
+  }
+
+  async setMemoryArchived(id: string, archived: boolean): Promise<void> {
+    const record = await this.ports.ai?.setMemoryArchived?.(id, archived)
+    if (record) await this.refreshMemories()
+  }
+
+  async deleteUserMemory(id: string): Promise<boolean> {
+    const remove = this.ports.ai?.deleteMemory
+    if (!remove) return false
+    const removed = await remove(id)
+    if (removed) await this.refreshMemories()
+    return removed
+  }
+
+  async refreshMemorySettings(): Promise<void> {
+    try {
+      const settings = await this.ports.ai?.getMemorySettings?.()
+      if (settings) this.set({ ai: { ...this.snap.ai, memorySettings: settings } })
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: error instanceof Error ? error.message : String(error) } })
+    }
+  }
+
+  async updateMemorySettings(patch: Partial<AiMemorySettings>): Promise<void> {
+    try {
+      const settings = await this.ports.ai?.updateMemorySettings?.(patch)
+      if (settings) this.set({ ai: { ...this.snap.ai, memorySettings: settings, message: null } })
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: error instanceof Error ? error.message : String(error) } })
+    }
   }
 
   async refreshAiEvidence(): Promise<void> {
