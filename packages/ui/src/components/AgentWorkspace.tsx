@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useEditor, useEditorStore } from '../hooks/useEditor'
-import type { AiAgentState, AiSessionSummary } from '../ports'
+import type { AiAgentState, AiEvidenceSnapshot, AiSessionSummary } from '../ports'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
+import { executionsFromActivities, executionsFromConsultations, executionsFromEvidence, formatCny, formatTokens, summarizeModelUsage } from '../session/usageSummary'
 import { AiPanel } from './AiPanel'
 import { Btn, Empty } from './common'
 
@@ -28,6 +29,11 @@ export function AgentWorkspace(): ReactNode {
   const [deleteConfirmationId, setDeleteConfirmationId] = useState<string | null>(null)
   const [managementBusy, setManagementBusy] = useState(false)
   const sessions = useMemo(() => filterAgentSessions(snap.ai.sessions, query), [snap.ai.sessions, query])
+  const usage = useMemo(() => summarizeModelUsage([
+    ...executionsFromActivities(snap.ai.activities),
+    ...executionsFromEvidence(snap.ai.evidence),
+    ...executionsFromConsultations(snap.ai.consultations),
+  ]), [snap.ai.activities, snap.ai.evidence, snap.ai.consultations])
   const ai = store.ports.ai
   const canPin = Boolean(ai?.setSessionPinned)
   const canRename = Boolean(ai?.renameSession)
@@ -38,6 +44,7 @@ export function AgentWorkspace(): ReactNode {
 
   useEffect(() => { void store.refreshAiSessions() }, [store])
   useEffect(() => { void store.refreshAiAgents() }, [store, snap.ai.sessionId])
+  useEffect(() => { void store.refreshAiEvidence() }, [store, snap.ai.sessionId, snap.ai.agents])
   useEffect(() => {
     if (snap.ai.currentRunId) void store.refreshAiCheckpoints(snap.ai.currentRunId)
   }, [store, snap.ai.currentRunId])
@@ -134,10 +141,12 @@ export function AgentWorkspace(): ReactNode {
         <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: SPACE.md }}>
           {snap.ai.currentPlan ? <SummarySection title="当前计划"><strong>{snap.ai.currentPlan.title}</strong><ol style={{ margin: `${SPACE.sm}px 0 0`, paddingLeft: 18, lineHeight: 1.6 }}>{snap.ai.currentPlan.steps.map(step => <li key={step}>{step}</li>)}</ol></SummarySection> : null}
           {snap.ai.activities.length ? <SummarySection title="活动">{snap.ai.activities.slice(-6).reverse().map(activity => <SummaryRow key={activity.id} title={activity.summary} meta={activity.toolName} tone={activity.status === 'error' ? 'error' : activity.status === 'running' ? 'accent' : 'default'} />)}</SummarySection> : null}
+          {usage.entries.length ? <SummarySection title="用量与估算费用"><strong>{usage.modelCalls} 次模型调用</strong><div>输入 {formatTokens(usage.promptTokens)} · 缓存 {formatTokens(usage.cachedTokens)} · 输出 {formatTokens(usage.completionTokens)}</div><div>{usage.totalCny !== null ? `公开按量估算 ¥${formatCny(usage.totalCny)}` : `可估算部分 ¥${formatCny(usage.knownCny)} · 完整费用未知`}</div><div style={{ marginTop: SPACE.sm }}><Btn label="计费说明" subtle onClick={() => store.toggleHelp('help/ai/usage-cost')} /></div></SummarySection> : null}
           {snap.ai.attachments.length ? <SummarySection title="附件">{snap.ai.attachments.map(attachment => <SummaryRow key={attachment.id} title={attachment.title} meta={attachment.summary} />)}</SummarySection> : null}
           {currentCheckpoints.length ? <SummarySection title="检查点">{currentCheckpoints.slice(-6).reverse().map(item => <SummaryRow key={item.id} title={item.path} meta={`${item.operation} · +${item.additions} / −${item.deletions}`} />)}</SummarySection> : null}
           {snap.ai.agents.length ? <SummarySection title="子任务">{snap.ai.agents.map(agent => <AgentSummary key={agent.id} agent={agent} />)}</SummarySection> : null}
-          {!snap.ai.currentPlan && !snap.ai.activities.length && !snap.ai.attachments.length && !currentCheckpoints.length && !snap.ai.agents.length ? <Empty text="暂无计划、活动或产物" /> : null}
+          {snap.ai.evidence.graphs.length ? <SummarySection title="证据">{snap.ai.evidence.graphs.map(graph => <EvidenceGraph key={graph.id} graph={graph} artifacts={snap.ai.evidence.artifacts} />)}</SummarySection> : null}
+          {!snap.ai.currentPlan && !snap.ai.activities.length && !snap.ai.attachments.length && !currentCheckpoints.length && !snap.ai.agents.length && !snap.ai.evidence.graphs.length && !usage.entries.length ? <Empty text="暂无计划、活动或产物" /> : null}
         </div>
       </aside>
     </main>
@@ -150,6 +159,33 @@ function SummarySection({ title, children }: { title: string; children: ReactNod
 
 function SummaryRow({ title, meta, tone = 'default' }: { title: string; meta?: string; tone?: 'default' | 'accent' | 'error' }): ReactNode {
   return <div style={{ padding: `${SPACE.sm}px 0`, borderTop: `1px solid ${COLORS.border}` }}><div style={{ color: tone === 'error' ? COLORS.error : tone === 'accent' ? COLORS.accent : COLORS.text }}>{title}</div>{meta ? <div style={{ marginTop: 2, color: COLORS.textDim, font: FONT.aux, whiteSpace: 'pre-wrap' }}>{meta}</div> : null}</div>
+}
+
+const evidenceRoleLabels = { mission: '任务', concept: '概念', modeling: '建模', solver: '求解', verifier: '验证', optimizer: '优化' }
+const evidenceStatusLabels = { pending: '待处理', ready: '可执行', running: '运行中', 'waiting-approval': '待审批', completed: '已完成', failed: '失败', stale: '已失效', cancelled: '已取消' }
+const evidenceGradeLabels = { measured: '实测', computed: '计算', literature: '文献', assumption: '假设', missing: '缺失' }
+
+function EvidenceGraph({ graph, artifacts }: { graph: AiEvidenceSnapshot['graphs'][number]; artifacts: AiEvidenceSnapshot['artifacts'] }): ReactNode {
+  return (
+    <details style={{ borderTop: `1px solid ${COLORS.border}`, padding: `${SPACE.sm}px 0` }}>
+      <summary style={{ cursor: 'pointer', font: FONT.body }}>{graph.nodes.length} 个节点 · 图版本 {graph.revision}</summary>
+      {graph.nodes.map(node => {
+        const outputs = node.outputRefs.map(id => artifacts.find(artifact => artifact.id === id)).filter(item => item !== undefined)
+        const execution = node.execution ?? outputs.find(artifact => artifact.execution)?.execution
+        const model = execution?.actualModel ? `响应 ${execution.actualModel}` : execution?.requestedModel ? `请求 ${execution.requestedModel} · 响应未报告` : '模型未报告'
+        const usage = execution?.usage?.promptTokens !== null && execution?.usage?.promptTokens !== undefined ? ` · ${execution.usage.promptTokens} 输入` : ''
+        return (
+          <div key={node.id} style={{ padding: `${SPACE.sm}px 0`, borderTop: `1px solid ${COLORS.border}`, font: FONT.body, lineHeight: 1.55 }}>
+            <strong>{evidenceRoleLabels[node.role]} · {evidenceStatusLabels[node.status]} · 第 {node.attempt} 次</strong>
+            {execution ? <div>{model}{usage} · {execution.reasoningEffort ?? '默认档位'}</div> : null}
+            {execution?.cost ? <div>{execution.cost.totalCny !== null ? `公开按量估算 ¥${formatCny(execution.cost.totalCny)}` : execution.cost.reason ?? '费用未知'}</div> : null}
+            {outputs.length ? <div>{outputs.map(artifact => `${evidenceGradeLabels[artifact.evidence]} · ${artifact.producer.tool}@${artifact.producer.toolVersion} · ${artifact.contentHash.slice(0, 18)}…`).join('；')}</div> : null}
+            {node.error ? <div style={{ color: COLORS.error }}>{node.error}</div> : null}
+          </div>
+        )
+      })}
+    </details>
+  )
 }
 
 const agentRoleLabels = { modeling: '建模', solver: '求解', analysis: '分析' }
