@@ -524,6 +524,20 @@ export interface TokenUsage {
   cachedTokens: number | null
 }
 
+export interface ModelCostEstimate {
+  status: 'estimated' | 'partial' | 'unavailable'
+  currency: 'CNY'
+  model: string | null
+  modelBasis: 'actual' | 'requested'
+  pricingSource: string
+  pricingUrl: string
+  totalCny: number | null
+  uncachedInputCny: number | null
+  cachedInputCny: number | null
+  outputCny: number | null
+  reason: string | null
+}
+
 export interface JsonSchemaResponseFormat {
   name: string
   schema: Record<string, unknown>
@@ -715,6 +729,14 @@ export interface AiTurnResult {
   model?: string
   /** 服务实际响应的模型 ID；缺失时为 null。 */
   actualModel?: string | null
+  /** 本回合实际请求的推理档位。 */
+  reasoningEffort?: ProviderParams['reasoningEffort']
+  /** 包含工具循环与修复的全部模型调用次数。 */
+  modelCalls?: number
+  /** 本回合全部模型调用的聚合 token；全部缺失时字段为 null。 */
+  usage?: TokenUsage
+  /** 公开按量参考估算，不是科研专属账户账单。 */
+  cost?: ModelCostEstimate
   mode?: 'tool_calls' | 'json_plan' | 'text_only'
   assistantText?: string
   /** 已由主进程编译与干跑的生成树原文；界面仍需重新校验并由用户接受。 */
