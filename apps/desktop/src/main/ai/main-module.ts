@@ -19,6 +19,7 @@ import { createWebSearch } from './web-search'
 import { importAttachments } from './harness/attachments'
 import { createSubagentCoordinator, type AgentRole, type SubagentCoordinator } from './harness/subagents'
 import { createConversationRuntime, type ConversationRuntime } from './harness/conversation-runtime'
+import { createSubagentEvidence, type SubagentEvidence } from './harness/subagent-evidence'
 import type { AiService } from '@fastlda/ai'
 import type { HostToolRegistry } from './harness/host-tools'
 
@@ -65,6 +66,7 @@ export const mainModule: MainModule = {
     const sessionControllers = new Map<string, AbortController>()
     const eventQueue: HarnessRunEvent[] = []
     let agents: SubagentCoordinator | null = null
+    let evidence: SubagentEvidence | null = null
     let conversations: ConversationRuntime | null = null
     let aiService: AiService | null = null
     const sendEvent = (event: HarnessRunEvent): void => {
@@ -99,7 +101,9 @@ export const mainModule: MainModule = {
       emit: sendEvent,
       runTurn: input => {
         if (!aiService) throw new Error('E_AGENT_NOT_READY: 模型服务尚未完成初始化')
-        return aiService.runTurn(input)
+        const service = aiService
+        if (!evidence) return service.runTurn(input)
+        return evidence.runTurn(input, next => service.runTurn(next))
       },
     })
     const agentTools: HostToolRegistry = {
@@ -128,6 +132,7 @@ export const mainModule: MainModule = {
       logSink: record => ctx.logger.debug('AI 运行记录', record),
     })
     aiService = module.service
+    evidence = createSubagentEvidence({ appDataDir: ctx.paths.userData, toolVersion: `fastlda-ai@${app.getVersion()}` })
     conversations = await createConversationRuntime({
       appDataDir: ctx.paths.userData,
       sessions: harness.sessions,
@@ -216,7 +221,7 @@ export const mainModule: MainModule = {
       if (input.action === 'pin') return { session: await harness.sessions.setPinned(typeof input.id === 'string' ? input.id : '', input.pinned === true) }
       if (input.action === 'duplicate') return { session: await harness.sessions.duplicate(typeof input.id === 'string' ? input.id : '', typeof input.newId === 'string' ? input.newId : '') }
       if (input.action === 'delete') return { removed: await harness.sessions.remove(typeof input.id === 'string' ? input.id : '') }
-      if (input.action === 'consultations') return { consultations: await conversations!.bridge.list(typeof input.sessionId === 'string' ? input.sessionId : '') }
+      if (input.action === 'consultations') return { consultations: await conversations!.list(typeof input.sessionId === 'string' ? input.sessionId : '') }
       if (input.action === 'consult') {
         const fromSessionId = typeof input.fromSessionId === 'string' ? input.fromSessionId.trim() : ''
         const toSessionId = typeof input.toSessionId === 'string' ? input.toSessionId.trim() : ''
@@ -226,13 +231,16 @@ export const mainModule: MainModule = {
           fromSessionId, toSessionId, query: typeof input.query === 'string' ? input.query : '',
           ...(typeof input.consultId === 'string' && input.consultId.trim() ? { id: input.consultId.trim() } : {}),
         })
-        const consultation = await conversations!.bridge.respond(created.id)
+        const consultation = await conversations!.respond(created.id)
         sendEvent({ type: 'notice', aiRunId: `consult_${consultation.id}`, sessionId: fromSessionId, timestampMs: Date.now(), status: consultation.status === 'answered' ? 'ok' : 'error', summary: consultation.status === 'answered' ? '跨会话咨询已答复' : '跨会话咨询未成功', result: { consultation } })
         sendEvent({ type: 'notice', aiRunId: `consult_${consultation.id}`, sessionId: toSessionId, timestampMs: Date.now(), status: consultation.status === 'answered' ? 'ok' : 'error', summary: '跨会话咨询状态已更新', result: { consultation } })
         return { consultation }
       }
-      if (input.action === 'respondConsultation') return { consultation: await conversations!.bridge.respond(typeof input.id === 'string' ? input.id : '') }
-      if (input.action === 'cancelConsultation') return { consultation: await conversations!.bridge.cancel(typeof input.id === 'string' ? input.id : '', '用户取消了咨询') }
+      if (input.action === 'respondConsultation') return { consultation: await conversations!.respond(typeof input.id === 'string' ? input.id : '') }
+      if (input.action === 'cancelConsultation') {
+        const cancelled = await conversations!.bridge.cancel(typeof input.id === 'string' ? input.id : '', '用户取消了咨询')
+        return { consultation: (await conversations!.get(cancelled.id)) ?? cancelled }
+      }
       throw new Error('E_SESSION_ACTION: 未知会话动作')
     })
     register(IPC_CHANNELS.AI_CHECKPOINTS, async payload => {
@@ -266,7 +274,7 @@ export const mainModule: MainModule = {
       if (input.action === 'list') return { terminals: harness.terminal.list() }
       if (input.action === 'open') {
         const capabilities = await harness.capabilities()
-        return { terminal: await harness.terminal.open({ cwd: capabilities.workspaceRoot, ...(typeof input.title === 'string' ? { title: input.title } : {}), ...(typeof input.shell === 'string' ? { shell: input.shell } : {}) }) }
+        return { terminal: await harness.terminal.open({ cwd: capabilities.workspaceRoot, ...(typeof input.title === 'string' ? { title: input.title } : {}) }) }
       }
       const id = typeof input.id === 'string' ? input.id : ''
       if (input.action === 'write') { harness.terminal.write(id, typeof input.data === 'string' ? input.data : ''); return { written: true } }
@@ -281,6 +289,7 @@ export const mainModule: MainModule = {
       const context = { aiRunId: `user_agents_${Date.now()}`, sessionId, mode: mode as 'plan' | 'approval' | 'auto' | 'develop' }
       const id = typeof input.id === 'string' ? input.id : ''
       if (input.action === 'list') return { agents: agents!.list(sessionId) }
+      if (input.action === 'evidence') return await evidence!.snapshot(sessionId)
       if (input.action === 'read') return { agent: agents!.read(id) }
       if (input.action === 'launch') {
         state.document = asRecord(input.document) as DesignSnapshot | null
