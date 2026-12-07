@@ -274,7 +274,7 @@ export const mainModule: MainModule = {
       if (input.action === 'list') return { terminals: harness.terminal.list() }
       if (input.action === 'open') {
         const capabilities = await harness.capabilities()
-        return { terminal: await harness.terminal.open({ cwd: capabilities.workspaceRoot, ...(typeof input.title === 'string' ? { title: input.title } : {}) }) }
+        return { terminal: await harness.terminal.open({ cwd: capabilities.workspaceRoot, ...(typeof input.title === 'string' ? { title: input.title } : {}), ...(typeof input.shell === 'string' ? { shell: input.shell } : {}) }) }
       }
       const id = typeof input.id === 'string' ? input.id : ''
       if (input.action === 'write') { harness.terminal.write(id, typeof input.data === 'string' ? input.data : ''); return { written: true } }
