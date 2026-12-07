@@ -13,7 +13,7 @@ describe('模型用量与费用汇总 · AAA', () => {
       { id: '2', type: 'model.completed', status: 'ok', summary: 'second', timestampMs: 2, aiRunId: 'run_same', requestedModel: 'step-5', actualModel: 'step-5', reasoningEffort: 'high', usage: { promptTokens: 100, completionTokens: 20, cachedTokens: 30 }, cost: cost(0.01) },
     ]
     const evidence: AiEvidenceSnapshot = {
-      graphs: [{ id: 'graph_1', sessionId: 's', revision: 2, nodes: [{ id: 'agent_1', role: 'solver', status: 'completed', attempt: 1, idempotencyKey: 'k', inputRefs: [], outputRefs: ['artifact'], error: null, execution: execution('run_agent', 0.03, 2) }] }],
+      graphs: [{ id: 'graph_1', sessionId: 's', revision: 2, nodes: [{ id: 'agent_1', role: 'solver', status: 'completed', attempt: 1, idempotencyKey: 'k', createdAtMs: 2, inputRefs: [], outputRefs: ['artifact'], error: null, execution: execution('run_agent', 0.03, 2) }] }],
       artifacts: [{ id: 'artifact', kind: 'aero-result', contentHash: 'sha256:x', sourceRevision: 1, evidence: 'assumption', parents: [], producer: { agentId: 'agent_1', tool: 'ai.runTurn', toolVersion: '1' }, execution: execution('run_agent', 0.03, 2) }],
     }
     const consultation: AiConsultRecord = { schema: 'fastlda.conversation-consult/v1', id: 'consult_1', fromSessionId: 'a', toSessionId: 'b', query: 'q', status: 'answered', response: 'a', error: null, depth: 0, createdAtMs: 1, updatedAtMs: 2, execution: execution('run_consult', 0.04) }
@@ -37,7 +37,7 @@ describe('模型用量与费用汇总 · AAA', () => {
     const missing = execution('missing', 0)
     delete missing.cost
     // Act
-    const summary = summarizeModelUsage([{ id: 'known', execution: execution('known', 0.02) }, { id: 'missing', execution: missing }])
+    const summary = summarizeModelUsage([{ id: 'known', source: 'conversation', timestampMs: 1, execution: execution('known', 0.02) }, { id: 'missing', source: 'subagent', timestampMs: 2, execution: missing }])
     // Assert
     expect(summary.totalCny).toBeNull()
     expect(summary.knownCny).toBe(0.02)
