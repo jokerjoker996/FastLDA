@@ -21,6 +21,7 @@ import { redactText } from '../redact/redactor';
 import { asPreviewSession, readRejectFailure } from '../gateway-result';
 import { buildAiContext } from '../context/context-builder';
 import { compactHistory } from '../context/compaction';
+import { estimateModelCost } from '../cost/model-cost';
 import { buildUserContent } from '../context/context-builder';
 import { decideGenerationMode, describeGenerationMode, degradeFromError } from '../providers/capabilities';
 import type { GenerationMode } from '../providers/capabilities';
@@ -94,6 +95,10 @@ export function createAiPolicy(overrides: Partial<AiPolicy> = {}): AiPolicy {
 export interface RunTurnInput extends Partial<HarnessRunOptions> {
   text: string
   providerId?: string
+  /** 以下三项只由主进程子任务协调器提供，不进入模型上下文或渲染 IPC。 */
+  parentSessionId?: string
+  evidenceRole?: 'modeling' | 'solver' | 'analysis'
+  evidenceTask?: string
   selection?: ComponentId[]
   /** false 用于跨会话只读咨询：不读取或附带宿主当前设计。缺省保持原有行为。 */
   includeDesign?: boolean
@@ -587,7 +592,7 @@ export function createAiService(options: AiServiceOptions): AiService {
       context,
       startedAt,
       toolContext,
-      telemetry: { actualModel: null },
+      telemetry: { actualModel: null, modelCalls: 0, usage: { promptTokens: null, completionTokens: null, cachedTokens: null } },
     }
     const callModel = async (apiKey: string | null): Promise<AiTurnResult> =>
       generate({ ...generation, apiKey });
@@ -608,7 +613,14 @@ export function createAiService(options: AiServiceOptions): AiService {
         latencyMs: clock.now() - startedAt,
         issueCodes: (result.issues ?? []).map((issue) => issue.code).slice(0, 8),
       });
-      let finalResult = { ...result, actualModel: generation.telemetry.actualModel }
+      let finalResult = {
+        ...result,
+        actualModel: generation.telemetry.actualModel,
+        reasoningEffort: profile.params.reasoningEffort,
+        modelCalls: generation.telemetry.modelCalls,
+        ...(generation.telemetry.modelCalls > 0 ? { usage: { ...generation.telemetry.usage } } : {}),
+        cost: estimateModelCost({ requestedModel: profile.model, actualModel: generation.telemetry.actualModel, usage: generation.telemetry.modelCalls > 0 ? generation.telemetry.usage : null }),
+      }
       if (searchNotice && result.assistantText) {
         finalResult = { ...finalResult, assistantText: `${searchNotice}\n\n${result.assistantText}` }
       }
@@ -655,6 +667,10 @@ export function createAiService(options: AiServiceOptions): AiService {
         providerId: profile.id,
         model: profile.model,
         actualModel: generation.telemetry.actualModel,
+        reasoningEffort: profile.params.reasoningEffort,
+        modelCalls: generation.telemetry.modelCalls,
+        ...(generation.telemetry.modelCalls > 0 ? { usage: { ...generation.telemetry.usage } } : {}),
+        cost: estimateModelCost({ requestedModel: profile.model, actualModel: generation.telemetry.actualModel, usage: generation.telemetry.modelCalls > 0 ? generation.telemetry.usage : null }),
         mode,
         repairAttemptsUsed: 0,
         degraded,
@@ -672,7 +688,11 @@ export function createAiService(options: AiServiceOptions): AiService {
     context: AiContext
     startedAt: number
     toolContext: HarnessToolContext
-    telemetry: { actualModel: string | null }
+    telemetry: {
+      actualModel: string | null
+      modelCalls: number
+      usage: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
+    }
   }
 
   async function generate(args: GenerateArgs): Promise<AiTurnResult> {
@@ -706,6 +726,11 @@ export function createAiService(options: AiServiceOptions): AiService {
           ...(toolContext.signal === undefined ? {} : { signal: toolContext.signal }),
         })
         args.telemetry.actualModel = completion.responseModel ?? null
+        args.telemetry.modelCalls += 1
+        const usage = args.telemetry.usage
+        if (completion.usage.promptTokens !== null) usage.promptTokens = (usage.promptTokens ?? 0) + completion.usage.promptTokens
+        if (completion.usage.completionTokens !== null) usage.completionTokens = (usage.completionTokens ?? 0) + completion.usage.completionTokens
+        if (completion.usage.cachedTokens !== null) usage.cachedTokens = (usage.cachedTokens ?? 0) + completion.usage.cachedTokens
         emit('model.completed', aiRunId, {
           sessionId: toolContext.sessionId,
           status: 'ok',
@@ -714,6 +739,7 @@ export function createAiService(options: AiServiceOptions): AiService {
           actualModel: completion.responseModel ?? null,
           reasoningEffort: requestProfile.params.reasoningEffort,
           usage: completion.usage,
+          cost: estimateModelCost({ requestedModel: requestProfile.model, actualModel: completion.responseModel ?? null, usage: completion.usage }),
         })
         return completion
       } catch (error) {
