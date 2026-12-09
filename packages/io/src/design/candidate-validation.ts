@@ -1,9 +1,12 @@
 /** 候选文档的核心、几何与需求干跑；不修改正式文档，不写文件。 */
 
-import { loadDesignDocument, worldPositionOf } from '@fastlda/core'
+import { loadDesignDocument, worldPositionOf, worldTransformOf } from '@fastlda/core'
+import { applyMat3 } from '../math/transform'
 import {
   airfoilGeometryFromAsset,
   generatePart,
+  isClosedManifold,
+  measureBodies,
   type GeneratedPart,
   type GeometryIssue,
 } from '@fastlda/geometry'
@@ -13,6 +16,8 @@ import { canonicalJson } from '../util/canonical-json'
 import { sha256Digest } from '../util/sha256'
 
 export type CandidateValidationMode = 'strict' | 'interactive'
+
+export const CANDIDATE_ACCEPTANCE_CHECK_GUIDE = '支持的 check：component_count、component_exists、param_equals、param_range、position_equals、bbox_size、assembly_bbox_size、symmetry、rotor_clearance、airfoil_ref；单部件包络用 bbox_size，整机包络用 assembly_bbox_size，目标值统一用 equals，不要使用 bounds 或 param'
 export type CandidateCheckStatus = 'pass' | 'failed' | 'skipped'
 
 export interface CandidateIssue {
@@ -33,6 +38,8 @@ export interface CandidateCheckResult {
   message: string
   expected?: unknown
   actual?: unknown
+  /** 整机尺寸失败时的部件级世界范围，供定位和有界修复使用。 */
+  details?: { min: number[]; max: number[]; parts: Record<string, unknown>[] }
   ref?: string
   componentId?: string
 }
@@ -84,6 +91,31 @@ function legacyTemplate(type: string, current: string | undefined): string | nul
   if (type === 'rot' || type === 'prop') return 'fastlda.rot.prop'
   if (type === 'duct') return 'fastlda.duct'
   return current ?? null
+}
+
+function persistentMeshPart(component: FastLDADocument['components'][string]): GeneratedPart {
+  const mesh = { positions: [...component.mesh!.positions], indices: [...component.mesh!.indices] }
+  const measure = measureBodies([{ name: 'derived', mesh, closed: isClosedManifold(mesh) }], { anchors: {} })
+  return {
+    templateId: component.geometry?.templateId ?? 'persistent.mesh',
+    generatorVersion: component.geometry?.generatorVersion ?? 'unversioned',
+    params: component.params as GeneratedPart['params'],
+    mesh: { ...mesh, groups: [{ name: 'derived', start: 0, count: mesh.indices.length }] },
+    anchors: {}, bboxAabbMm: measure.bboxAabbMm,
+    tipPathRadius: null, innerRadiusMm: null,
+    metrics: {
+      vertexCount: measure.vertexCount, triCount: measure.triCount, watertight: measure.watertight,
+      nonManifoldEdgeCount: measure.nonManifoldEdgeCount, degenerateTriangleCount: measure.degenerateTriangleCount,
+      volumeMm3: measure.volumeMm3, volumeQuality: measure.volumeQuality,
+      hullVolumeMm3: measure.hullVolumeMm3, composite: measure.composite, bodyCount: measure.bodyCount,
+    },
+    derived: {
+      boundaryEdgeCount: measure.boundaryEdgeCount, nonManifoldEdgeCount: measure.nonManifoldEdgeCount,
+      inconsistentWindingCount: measure.inconsistentWindingCount,
+      degenerateTriangleCount: measure.degenerateTriangleCount, bodyCount: measure.bodyCount,
+    },
+    notes: ['持久网格按实际拓扑测量'], issues: [], originPolicy: 'world', spinAxis: null,
+  }
 }
 
 function issueFromGeometry(issue: GeometryIssue, componentId: string, ref: string | undefined, templateId: string, strict: boolean): CandidateIssue {
@@ -154,6 +186,23 @@ export function validateDesignCandidate(
       issues.push({ code: 'E_TIMEOUT', severity: 'error', path: `components.${component.id}`, message: '几何干跑超时，正式设计未修改' })
       break
     }
+    if (component.mesh) {
+      const part = persistentMeshPart(component)
+      generated.set(component.id, part)
+      measurements[component.id] = {
+        templateId: part.templateId, triCount: part.metrics.triCount, watertight: part.metrics.watertight,
+        bboxAabbMm: part.bboxAabbMm, tipPathRadiusMm: null,
+      }
+      if (part.templateId === 'fastlda.operation.fuse_fillet' && !part.metrics.watertight) {
+        geometryStatus = 'failed'
+        issues.push({
+          code: 'E_FAIRING_NOT_WATERTIGHT', severity: 'error', path: `components.${component.id}.mesh`,
+          message: `融合结果不是闭合流形（边界边 ${part.derived.boundaryEdgeCount}、非流形边 ${part.derived.nonManifoldEdgeCount}）`,
+          refs: { componentId: component.id }, repairHint: '检查源部件、接合边和圆角半径，重新生成候选',
+        })
+      }
+      continue
+    }
     const templateId = legacyTemplate(component.type, component.geometry?.templateId)
     if (!templateId) {
       issues.push({ code: 'E_GEOMETRY_BUILD_FAILED', severity: 'error', path: `components.${component.id}.geometry`, message: '部件没有可用参数化模板；定制网格必须走独立受控资产流程', refs: { componentId: component.id, ref: reverseIds.get(component.id) }, repairHint: '选择当前模板注册表中的 templateId' })
@@ -198,6 +247,35 @@ export function validateDesignCandidate(
   function numberParam(id: string, param: unknown): unknown {
     return typeof param === 'string' ? document.components[id]?.params[param] : undefined
   }
+  function assemblyAabb(): { box: number[]; parts: Record<string, unknown>[] } | null {
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+    const parts: Record<string, unknown>[] = []
+    for (const [componentId, part] of generated) {
+      const world = worldTransformOf(document, componentId)
+      if (!world) continue
+      const partBox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+      for (let index = 0; index < 8; index += 1) {
+        const local = [
+          index & 1 ? part.bboxAabbMm[3] : part.bboxAabbMm[0],
+          index & 2 ? part.bboxAabbMm[4] : part.bboxAabbMm[1],
+          index & 4 ? part.bboxAabbMm[5] : part.bboxAabbMm[2],
+        ].map(value => value * world.scale) as [number, number, number]
+        const rotated = applyMat3(world.rotation, local)
+        const point = [rotated[0] + world.position[0], rotated[1] + world.position[1], rotated[2] + world.position[2]]
+        for (let axis = 0; axis < 3; axis += 1) {
+          box[axis] = Math.min(box[axis]!, point[axis]!)
+          box[axis + 3] = Math.max(box[axis + 3]!, point[axis]!)
+          partBox[axis] = Math.min(partBox[axis]!, point[axis]!)
+          partBox[axis + 3] = Math.max(partBox[axis + 3]!, point[axis]!)
+        }
+      }
+      parts.push({
+        ...(reverseIds.get(componentId) ? { ref: reverseIds.get(componentId) } : {}), componentId,
+        type: document.components[componentId]?.type, min: partBox.slice(0, 3), max: partBox.slice(3, 6),
+      })
+    }
+    return parts.length > 0 ? { box, parts } : null
+  }
 
   const acceptance = options.acceptance ?? []
   acceptance.forEach((raw, index) => {
@@ -208,14 +286,15 @@ export function validateDesignCandidate(
       return
     }
     const check = rule.check
-    const fail = (message: string, expected?: unknown, actual?: unknown, componentId?: string): void => {
-      checks.push({ check, status: 'failed', path, message, expected, actual, ...(componentId ? { componentId } : {}) })
+    const fail = (message: string, expected?: unknown, actual?: unknown, componentId?: string, details?: CandidateCheckResult['details']): void => {
+      checks.push({ check, status: 'failed', path, message, expected, actual, ...(componentId ? { componentId } : {}), ...(details ? { details } : {}) })
     }
     if (check === 'component_count') {
       const actual = Object.values(document.components).filter(component => typeof rule.type !== 'string' || component.type === rule.type).length
-      if (typeof rule.equals !== 'number') fail('component_count 需要数值 equals', 'number', rule.equals)
-      else if (actual !== rule.equals) fail('部件数量不符合需求', rule.equals, actual)
-      else checks.push({ check, status: 'pass', path, message: '部件数量符合需求', expected: rule.equals, actual })
+      const expected = rule.equals ?? rule.value
+      if (typeof expected !== 'number') fail('component_count 需要数值 equals（兼容 value）', 'number', expected)
+      else if (actual !== expected) fail('部件数量不符合需求', expected, actual)
+      else checks.push({ check, status: 'pass', path, message: '部件数量符合需求', expected, actual })
       return
     }
     if (check === 'component_exists') {
@@ -229,8 +308,9 @@ export function validateDesignCandidate(
       const actual = numberParam(id, rule.param)
       if (actual === undefined) { fail(`参数 ${String(rule.param)} 不存在`, rule.equals ?? { min: rule.min, max: rule.max }, actual, id); return }
       if (check === 'param_equals') {
-        if (!same(actual, rule.equals)) fail('参数实际值不符合需求', rule.equals, actual, id)
-        else checks.push({ check, status: 'pass', path, message: '参数值符合需求', expected: rule.equals, actual, ref: rule.ref as string, componentId: id })
+        const expected = rule.equals ?? rule.value
+        if (!same(actual, expected)) fail('参数实际值不符合需求', expected, actual, id)
+        else checks.push({ check, status: 'pass', path, message: '参数值符合需求', expected, actual, ref: rule.ref as string, componentId: id })
         return
       }
       if (typeof actual !== 'number' || (typeof rule.min === 'number' && actual < rule.min) || (typeof rule.max === 'number' && actual > rule.max)) fail('参数超出需求范围', { min: rule.min, max: rule.max }, actual, id)
@@ -259,6 +339,19 @@ export function validateDesignCandidate(
       const tolerance = typeof rule.tolerance === 'number' ? rule.tolerance : 1e-6
       if (!expected.every((value, axis) => Math.abs(value - actual[axis]!) <= tolerance)) fail('几何包围盒尺寸不符合需求', expected, actual, id)
       else checks.push({ check, status: 'pass', path, message: '包围盒尺寸符合需求', expected, actual, ref: rule.ref as string, componentId: id })
+      return
+    }
+    if (check === 'assembly_bbox_size') {
+      const expected = rule.equals ?? rule.value
+      const assembly = assemblyAabb()
+      if (!assembly || !numericArray(expected) || expected.length !== 3) { fail('缺少整机世界包围盒或三维尺寸目标', expected, assembly?.box); return }
+      const { box } = assembly
+      const actual = [box[3]! - box[0]!, box[4]! - box[1]!, box[5]! - box[2]!]
+      const tolerance = typeof rule.tolerance === 'number' ? rule.tolerance : 1e-6
+      if (!expected.every((value, axis) => Math.abs(value - actual[axis]!) <= tolerance)) fail('整机包围盒尺寸不符合需求', expected, actual, undefined, {
+        min: box.slice(0, 3), max: box.slice(3, 6), parts: assembly.parts,
+      })
+      else checks.push({ check, status: 'pass', path, message: '整机包围盒尺寸符合需求', expected, actual })
       return
     }
     if (check === 'symmetry') {
@@ -304,7 +397,7 @@ export function validateDesignCandidate(
       else checks.push({ check, status: 'pass', path, message: '翼型引用有效', expected: rule.equals ?? actual, actual, ref: rule.ref as string, componentId: id })
       return
     }
-    fail(`不支持的验收检查 ${check}；没有证据时不默认通过`, '受支持的检查名称', check)
+    fail(`不支持的验收检查 ${check}；没有证据时不默认通过。${CANDIDATE_ACCEPTANCE_CHECK_GUIDE}`, '受支持的检查名称', check)
   })
   const acceptanceEnded = now()
   const requirementsStatus = acceptance.length === 0 ? 'skipped' : checks.some(check => check.status === 'failed') ? 'failed' : checks.some(check => check.status === 'skipped') ? 'skipped' : 'pass'

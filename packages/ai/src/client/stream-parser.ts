@@ -1,21 +1,24 @@
 import { AiError } from '../errors'
 import type { ReadableBodyLike, TokenUsage, ToolCallLike } from '../types'
 import { readTokenUsage } from './usage'
+import { readReasoningContent } from './reasoning-content'
 
 export interface StreamedCompletion {
   content: string
+  reasoningContent?: string
   toolCalls: ToolCallLike[]
   finishReason: string | null
   responseModel: string | null
   usage: TokenUsage
 }
 
-/** OpenAI 兼容 SSE：正文增量与 tool_calls 分片分别聚合。 */
-export async function readCompletionStream(body: ReadableBodyLike, onToken: (text: string) => void): Promise<StreamedCompletion> {
+/** OpenAI 兼容 SSE：正文、思考增量与 tool_calls 分片分别聚合。 */
+export async function readCompletionStream(body: ReadableBodyLike, onToken: (text: string) => void, onReasoning?: (text: string) => void): Promise<StreamedCompletion> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let content = ''
+  let reasoningContent = ''
   let finishReason: string | null = null
   const calls = new Map<number, ToolCallLike>()
   let responseModel: string | null = null
@@ -49,6 +52,8 @@ export async function readCompletionStream(body: ReadableBodyLike, onToken: (tex
             const delta = typeof choice.delta === 'object' && choice.delta !== null ? choice.delta as Record<string, unknown> : {}
             const text = typeof delta.content === 'string' ? delta.content : ''
             if (text) { content += text; onToken(text) }
+            const reasoning = readReasoningContent(delta.reasoning_content ?? delta.reasoning)
+            if (reasoning) { reasoningContent += reasoning; onReasoning?.(reasoning) }
             if (typeof choice.finish_reason === 'string') finishReason = choice.finish_reason
             const deltas = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
             for (const item of deltas) {
@@ -70,6 +75,7 @@ export async function readCompletionStream(body: ReadableBodyLike, onToken: (tex
   } finally { reader.releaseLock?.() }
   return {
     content,
+    ...(reasoningContent ? { reasoningContent } : {}),
     toolCalls: [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([index, call]) => ({ ...call, id: call.id || `call_${index}` })),
     finishReason,
     responseModel,

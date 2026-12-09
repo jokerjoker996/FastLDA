@@ -541,6 +541,8 @@ export interface ModelCostEstimate {
 export interface JsonSchemaResponseFormat {
   name: string
   schema: Record<string, unknown>
+  /** 默认 json_schema；通道不支持时可显式回退到 json_object，仍由本地 Schema 校验。 */
+  type?: 'json_schema' | 'json_object'
   /** 显式请求 json_schema.strict；缺省由客户端保持兼容值 false。 */
   strict?: boolean
 }
@@ -551,6 +553,8 @@ export interface ChatCompletionResult {
   finishReason: string | null
   /** 服务响应中的实际模型 ID；未返回时为 null，不能用请求模型冒充。 */
   responseModel?: string | null
+  /** 服务实际返回的 reasoning_content；未返回时不伪造。 */
+  reasoningContent?: string
   usage: TokenUsage
   status: number
   latencyMs: number
@@ -570,6 +574,8 @@ export interface ChatRequest {
   signal?: unknown
   /** 可选 SSE 增量正文；工具调用仍在完成后统一返回。 */
   onToken?: (text: string) => void
+  /** 可选 SSE 思考增量；只有服务实际返回 reasoning_content 时才调用。 */
+  onReasoning?: (text: string) => void
 }
 
 /* ────────────────────────── 计划（04 §4.4 / §5.3） ────────────────────────── */
@@ -657,7 +663,7 @@ export interface AiPolicy {
   maxToolSteps: number
   /** 是否允许把视口图像发送给模型（默认 false，且需当次用户同意） */
   allowImageSending: boolean
-  /** 校验失败后允许的回给模型的修复次数（04 §4.4：至多 1 次，禁止无限修错） */
+  /** 校验失败后允许回给模型的连续修复次数（最多 4 次，禁止无限修错） */
   repairAttempts: number
   /** 允许 AI 触发 `asset.replace_component_asset`（W3）——首版默认 false */
   allowAssetWrite: boolean
@@ -683,14 +689,75 @@ export interface SafeLoggerPort {
   log(record: SafeLogRecord): void
 }
 
+export type WebSearchKind = 'web' | 'post' | 'image' | 'all'
+
 export interface WebSearchResult {
   title: string
   url: string
   snippet: string
+  /** 按公开 URL 元数据分类；不把普通网页冒充帖子。 */
+  kind?: 'web' | 'post'
+  /** 从真实来源 URL 推导的主机名。 */
+  source?: string
+  /** 只有来源明确提供且可解析的发布时间才填。 */
+  publishedAt?: string
+  /** 实际公开抓取并清洗后的有限正文；失败时保持缺省。 */
+  content?: string
+  contentStatus?: 'fetched' | 'unavailable'
+  contentTruncated?: boolean
+}
+
+export interface AiImageAttachment {
+  mime: 'image/png' | 'image/jpeg' | 'image/webp'
+  width: number
+  height: number
+  dataBase64: string
+  bytes: number
+}
+
+export interface WebImageAttachment extends AiImageAttachment {
+  title: string
+  imageUrl: string
+  sourcePage: string
+}
+
+export interface WebImageSearchResult {
+  title: string
+  /** 搜索提供方实际返回的原图 URL，不由模型生成。 */
+  imageUrl: string
+  /** 图片所在的真实来源页面。 */
+  sourcePage: string
+  snippet?: string
+  source?: string
+  publishedAt?: string
+  /** 只有来源明确提供尺寸才填；下载附件的真实尺寸在 attachment 中。 */
+  width?: number
+  height?: number
+  /** 通过 MIME、魔数、字节、像素、超时和 SSRF 检查后才存在。 */
+  attachment?: WebImageAttachment
+}
+
+export interface WebResearchRequest {
+  query: string
+  kind?: WebSearchKind
+  limit?: number
+  includeContent?: boolean
+  /** 最多下载两张公开图片；调用方仍须通过现有多模态路径发送。 */
+  attachImages?: boolean
+  maxContentChars?: number
+}
+
+export interface WebResearchResponse {
+  results: WebSearchResult[]
+  images: WebImageSearchResult[]
+  notices: string[]
 }
 
 export interface WebSearchPort {
+  /** 旧摘要接口保持兼容。 */
   search(query: string, limit?: number): Promise<WebSearchResult[]>
+  /** 新结构化入口为可选，旧的宿主/测试实现无需同步扩展。 */
+  research?(request: WebResearchRequest): Promise<WebResearchResponse>
 }
 
 /* ────────────────────────── AI 回合结果（给界面） ────────────────────────── */

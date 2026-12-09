@@ -48,7 +48,7 @@ describe('生成式设计候选界面状态 · AAA', () => {
     store.dispose()
   })
 
-  it('AAA: 视口显示真实隔离几何，自动提交被拒绝，人工接受一次事务后可撤销', () => {
+  it('AAA: 视口显示真实隔离几何，自动模式应用已校验候选且可撤销', () => {
     // Arrange
     const { store, bus } = makeStore()
     const originalId = bus.snapshot().document.documentId
@@ -63,17 +63,13 @@ describe('生成式设计候选界面状态 · AAA', () => {
     const scene = buildScene(store.activeDoc())
     expect(scene.parts).toHaveLength(1)
     expect(scene.parts[0]?.faces.length).toBeGreaterThan(0)
-    // Act: 即使自动模式，模型侧自动接受也被阻止
+    // Act: 自动模式直接应用已通过本地校验的候选
     store.setAiOptions({ mode: 'auto' })
     store.applyAiPreview(true)
     // Assert
-    expect(bus.snapshot().document.revision).toBe(0)
-    expect(store.getSnapshot().ai.preview).not.toBeNull()
-    expect(store.getSnapshot().ai.message).toContain('明确确认')
-    // Act: 用户明确接受
-    store.applyAiPreview()
-    // Assert
     expect(bus.snapshot().document.revision).toBe(1)
+    expect(store.getSnapshot().ai.preview).toBeNull()
+    expect(store.getSnapshot().ai.messages.at(-1)?.text).toContain('自动应用')
     expect(Object.values(bus.snapshot().document.components)[0]?.name).toBe('body')
     expect(bus.canUndo()).toBe(true)
     // Act: 撤销与重做

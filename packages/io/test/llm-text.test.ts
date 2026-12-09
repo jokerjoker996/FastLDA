@@ -70,6 +70,35 @@ describe('LLM 文本严格解析 · AAA', () => {
     expect(failure('{"schema":"fastlda.design-tree-gen/v1","roots":[{},{}]}', { maxArrayLength: 1 }).code).toBe('E_LLM_ARRAY_TOO_LARGE')
   })
 
+  it('AAA: 多部件装配的 JSON 标量节点不与 512 部件上限混淆', () => {
+    const assembly = {
+      ...tree,
+      roots: [{
+        ref: 'body', type: 'body', geometry: { templateId: 'fastlda.body' },
+        frame: { position: [0, 0, 0] }, params: { length: 600, width: 200, height: 100 },
+        children: Array.from({ length: 8 }, (_, arm) => ({
+          ref: `arm${arm}`, type: 'arm', geometry: { templateId: 'fastlda.arm' },
+          frame: { position: [arm * 10, 0, 0], rotationDeg: [0, 0, 0] },
+          params: { root: [0, 0, 0], tip: [100, 0, 0], diameter: 20, taper: 0.8 },
+          children: [{
+            ref: `duct${arm}`, type: 'duct', geometry: { templateId: 'fastlda.duct' },
+            frame: { position: [100, 0, 0], rotationDeg: [0, 0, 0] },
+            children: [0, 1].map(rotor => ({
+              ref: `rot${arm}_${rotor}`, type: 'rot', geometry: { templateId: 'fastlda.rot.prop' },
+              frame: { position: [0, 0, rotor * 100], rotationDeg: [0, 0, 0] },
+              params: { diameter: 300, bladeCount: 2, spinDir: 'ccw', display: 'blades', hubDiameter: 40, hubHeight: 20 },
+            })),
+          }],
+        })),
+      }],
+    }
+    const text = JSON.stringify(assembly, null, 2)
+    const result = parseLlmDesignText(text)
+    expect(result.schema).toBe('fastlda.design-tree-gen/v1')
+    expect((result.value as typeof assembly).roots[0]!.children).toHaveLength(8)
+    expect(failure(text, { maxNodes: 512 }).code).toBe('E_LLM_TOO_MANY_NODES')
+  })
+
   it('AAA: schema 模式不匹配时不进入后续编译', () => {
     // Arrange / Act / Assert
     const mismatch = failure(JSON.stringify(tree), { mode: 'design-tree' })

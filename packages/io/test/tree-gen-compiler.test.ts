@@ -110,6 +110,22 @@ describe('LLM 生成树编译器 · AAA', () => {
     expect(forgedResult.document).toBeNull()
   })
 
+  it('AAA: 部分 frame 按契约补全缺省位置和旋转并记录来源', () => {
+    // Arrange
+    const partial = structuredClone(candidate)
+    Object.assign(partial.roots[0]!, { frame: { position: [1, 2, 3] } })
+    Object.assign(partial.roots[0]!.children[0]!, { frame: { rotationDeg: [10, 20, 30] } })
+    Object.assign(partial.roots[0]!.children[0]!.children[0]!, { frame: null })
+    // Act
+    const result = compileDesignTreeGen(partial, context)
+    // Assert
+    expect(result.ok).toBe(true)
+    expect(result.document?.components[result.idMap.body!]?.frame).toMatchObject({ position: [1, 2, 3], rotationDeg: [0, 0, 0] })
+    expect(result.document?.components[result.idMap.arm!]?.frame).toMatchObject({ position: [0, 0, 0], rotationDeg: [10, 20, 30] })
+    expect(result.defaultsApplied.some(item => item.path.endsWith('frame.rotationDeg'))).toBe(true)
+    expect(result.defaultsApplied.some(item => item.path.endsWith('frame.position'))).toBe(true)
+  })
+
   it('AAA: schema 从模板元数据生成并带稳定哈希；文本解析保留原文哈希', () => {
     // Arrange
     const generated = createDesignTreeGenSchema()

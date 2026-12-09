@@ -4,8 +4,11 @@ import type { AiAgentState, AiEvidenceSnapshot, AiSessionSummary } from '../port
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { executionsFromActivities, executionsFromConsultations, executionsFromEvidence, formatCny, summarizeModelUsage } from '../session/usageSummary'
 import { AiPanel } from './AiPanel'
+import { ModelingTimeline } from './AgentActivity'
 import { UsageDialog } from './UsageDialog'
 import { Btn, Empty } from './common'
+
+const numericStyle = { fontVariantNumeric: 'tabular-nums' } as const
 
 /** 搜索只读摘要；排序不修改端口返回的原数组。 */
 export function filterAgentSessions(sessions: readonly AiSessionSummary[], query: string): AiSessionSummary[] {
@@ -138,14 +141,20 @@ export function AgentWorkspace(): ReactNode {
       </section>
 
       <aside aria-label="当前工作与产物" style={{ display: 'flex', flexDirection: 'column', flex: '0 1 300px', width: 300, minWidth: 220, minHeight: 0, background: COLORS.panel, borderLeft: `1px solid ${COLORS.border}` }}>
-        <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: SPACE.lg, borderBottom: `1px solid ${COLORS.border}` }}>
-          <strong style={{ font: FONT.panelTitle }}>工作与产物</strong>
-          <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.xs }}>
-            {usage.entries.length ? <Btn label={`用量 ${usage.modelCalls} 次 · ${usage.totalCny !== null ? `¥${formatCny(usage.totalCny)}` : '部分'}`} subtle title="查看模型用量与估算费用" onClick={() => setUsageOpen(true)} /> : null}
+        <header style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md, padding: SPACE.lg, borderBottom: `1px solid ${COLORS.border}` }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <strong style={{ font: FONT.panelTitle }}>工作与产物</strong>
             <Btn label="帮助" subtle onClick={() => store.toggleHelp(null)} />
           </div>
+          <button type="button" aria-label="当前会话用量卡片" title="查看当前会话的真实模型调用与估算费用" onClick={() => setUsageOpen(true)} style={{ width: '100%', boxSizing: 'border-box', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: SPACE.sm, padding: SPACE.lg, border: `1px solid ${COLORS.accentDim}`, borderRadius: 10, background: `linear-gradient(135deg, ${COLORS.panel} 0%, ${COLORS.accentDim} 100%)`, boxShadow: '0 4px 14px rgba(37,99,235,.08)', color: COLORS.text, textAlign: 'left', cursor: 'pointer' }}>
+            <span style={{ color: COLORS.textDim, font: FONT.aux }}>当前会话用量</span>
+            <span aria-hidden="true" style={{ color: COLORS.accent, font: FONT.aux }}>查看明细 ↗</span>
+            <strong style={{ font: FONT.panelTitle, ...numericStyle }}>{usage.modelCalls} 次调用</strong>
+            <strong style={{ font: FONT.panelTitle, ...numericStyle, color: usage.totalCny !== null ? COLORS.accent : COLORS.textDim }}>{usage.totalCny !== null ? `¥${formatCny(usage.totalCny)}` : usage.knownCny > 0 ? `部分 ¥${formatCny(usage.knownCny)}` : '费用未报告'}</strong>
+          </button>
         </header>
         <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: SPACE.md }}>
+          <ModelingTimeline activities={snap.ai.activities} />
           {snap.ai.currentPlan ? <SummarySection title="当前计划"><strong>{snap.ai.currentPlan.title}</strong><ol style={{ margin: `${SPACE.sm}px 0 0`, paddingLeft: 18, lineHeight: 1.6 }}>{snap.ai.currentPlan.steps.map(step => <li key={step}>{step}</li>)}</ol></SummarySection> : null}
           {snap.ai.activities.length ? <SummarySection title="活动">{snap.ai.activities.slice(-6).reverse().map(activity => <SummaryRow key={activity.id} title={activity.summary} meta={activity.toolName} tone={activity.status === 'error' ? 'error' : activity.status === 'running' ? 'accent' : 'default'} />)}</SummarySection> : null}
           {snap.ai.attachments.length ? <SummarySection title="附件">{snap.ai.attachments.map(attachment => <SummaryRow key={attachment.id} title={attachment.title} meta={attachment.summary} />)}</SummarySection> : null}

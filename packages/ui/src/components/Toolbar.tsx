@@ -12,10 +12,11 @@ import { COLORS, FONT, SPACE, SIZE } from '../styles/tokens'
 import type { GizmoMode } from '../interaction/transform'
 import { OperationForm, type OperationKind } from './OperationForm'
 import { BooleanOperationForm } from './BooleanOperationForm'
+import { FairingForm } from './FairingForm'
 import { relationUpsertCommand } from '../commands/builders'
 
 type MenuId = 'project' | 'view' | 'operations' | null
-type ToolbarOperation = OperationKind | 'union' | 'subtract'
+type ToolbarOperation = OperationKind | 'union' | 'subtract' | 'fairing'
 
 export interface ToolbarProps {
   onFitView: () => void
@@ -42,6 +43,11 @@ export function Toolbar({ onFitView, onNewFromTemplate }: ToolbarProps): ReactNo
     if (kind === 'union' || kind === 'subtract') {
       if (snap.selection.length < 2) {
         store.notice({ text: '请至少选择两个部件', tone: 'info' }, false)
+        return
+      }
+    } else if (kind === 'fairing') {
+      if (snap.selection.length !== 2) {
+        store.notice({ text: '光顺融合请恰好选择两个部件', tone: 'info' }, false)
         return
       }
     } else if (snap.selection.length !== 1) return
@@ -199,15 +205,18 @@ export function Toolbar({ onFitView, onNewFromTemplate }: ToolbarProps): ReactNo
       {menu === 'operations' ? (
         <Menu>
           {operation ? (
-            operation === 'union' || operation === 'subtract'
-              ? <BooleanOperationForm operation={operation} onClose={() => { setOperation(null); setMenu(null) }} />
-              : <OperationForm key={`${operation}:${snap.selection[0] ?? ''}`} operation={operation} onClose={() => { setOperation(null); setMenu(null) }} />
+            operation === 'fairing'
+              ? <FairingForm onClose={() => { setOperation(null); setMenu(null) }} />
+              : operation === 'union' || operation === 'subtract'
+                ? <BooleanOperationForm operation={operation} onClose={() => { setOperation(null); setMenu(null) }} />
+                : <OperationForm key={`${operation}:${snap.selection[0] ?? ''}`} operation={operation} onClose={() => { setOperation(null); setMenu(null) }} />
           ) : (
             <>
               <MenuRow label="数值旋转…" onClick={() => chooseOperation('rotate')} />
               <MenuRow label="镜像复制…" onClick={() => chooseOperation('mirror')} />
               <MenuRow label="布尔并集…" onClick={() => chooseOperation('union')} />
               <MenuRow label="布尔减集…" onClick={() => chooseOperation('subtract')} />
+              <MenuRow label="光顺融合（两部件）…" onClick={() => chooseOperation('fairing')} />
               <MenuRow label="环形阵列…" onClick={() => chooseOperation('array')} />
               <MenuRow label="共轴复制…" onClick={() => chooseOperation('coaxial')} />
               <MenuRow label="倾转" onClick={() => {

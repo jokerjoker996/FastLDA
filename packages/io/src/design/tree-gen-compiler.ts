@@ -158,7 +158,12 @@ export function compileDesignTreeGen(
     const name = node.name ?? (typeof ref === 'string' ? ref : '未命名部件')
     if (node.name === undefined) addDefault(`${path}.name`, name)
     if (node.children === undefined) addDefault(`${path}.children`, [])
-    if (node.frame === undefined) addDefault(`${path}.frame`, { position: [0, 0, 0], rotationDeg: [0, 0, 0] })
+    const frame = record(node.frame)
+    if (!frame) addDefault(`${path}.frame`, { position: [0, 0, 0], rotationDeg: [0, 0, 0] })
+    else {
+      if (frame.position === undefined) addDefault(`${path}.frame.position`, [0, 0, 0])
+      if (frame.rotationDeg === undefined) addDefault(`${path}.frame.rotationDeg`, [0, 0, 0])
+    }
     if (node.params === undefined) addDefault(`${path}.params`, {})
 
     const geometry = record(node.geometry)
@@ -197,7 +202,7 @@ export function compileDesignTreeGen(
       components[id] = {
         id, type, name, parentId,
         order,
-        frame: record(node.frame) ?? { position: [0, 0, 0], rotationDeg: [0, 0, 0] },
+        frame: { position: [0, 0, 0], rotationDeg: [0, 0, 0], ...(frame ?? {}) },
         params: materialParams,
         paramSources: Object.fromEntries(Object.keys(materialParams).map(key => [key, { kind: 'default' }])),
         geometry: { templateId: String(templateId ?? ''), generatorVersion: template?.generatorVersion ?? '' },

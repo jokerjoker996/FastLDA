@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compactHistory, createModelClient, readCompletionStream } from '../src/index'
+import { compactHistory, createModelClient, parseCompletion, readCompletionStream } from '../src/index'
 import { createFakeClock, createScriptedFetch, createSelectiveTimers, makeProfile, silentLogger } from './helpers'
 import type { FetchLike, ReadableBodyLike } from '../src/types'
 
@@ -29,6 +29,24 @@ describe('SSE 与上下文压缩 · AAA', () => {
     expect(result.finishReason).toBe('tool_calls')
     expect(result.responseModel).toBe('step-5-stream')
     expect(result.usage).toEqual({ promptTokens: 9, completionTokens: 2, cachedTokens: 6 })
+  })
+
+  it('AAA: 非流式和流式 reasoning_content 与回答正文分别保留', async () => {
+    // Arrange
+    const nonStream = parseCompletion(JSON.stringify({
+      choices: [{ message: { content: '最终答案', reasoning_content: '先分析，再验证。' }, finish_reason: 'stop' }],
+    }), 'step-5')
+    const chunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"先分析","content":""}}]}\n\n',
+      'data: {"choices":[{"delta":{"reasoning_content":"，再验证。","content":"最终答案"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    ]
+    const reasoning: string[] = []
+    // Act
+    const streamed = await readCompletionStream(bodyFrom(chunks), () => undefined, text => reasoning.push(text))
+    // Assert
+    expect(nonStream).toMatchObject({ content: '最终答案', reasoningContent: '先分析，再验证。' })
+    expect(streamed).toMatchObject({ content: '最终答案', reasoningContent: '先分析，再验证。' })
+    expect(reasoning).toEqual(['先分析', '，再验证。'])
   })
 
   it('AAA: 模型客户端在 onToken 存在时发送 stream=true', async () => {

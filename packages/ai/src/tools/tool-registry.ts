@@ -45,11 +45,15 @@ export interface ViewCapturePort {
   capture(): Promise<AiContextView>
 }
 
+type RegistryToolFieldSpec = Omit<ToolFieldSpec, 'type'> & {
+  type: ToolFieldSpec['type'] | 'command[]'
+}
+
 export interface ToolDefinition {
   name: string
   permission: ToolPermission
   description: string
-  fields: ToolFieldSpec[]
+  fields: RegistryToolFieldSpec[]
 }
 
 export interface ToolExecutionOk {
@@ -144,7 +148,7 @@ const DEFINITIONS: ToolDefinition[] = [
       '提交一批设计命令生成预览（唯一写路径）。命令 type 必须是 <域>.<动作> 注册表键，不得是 design.*',
     fields: [
       { name: 'intent', type: 'string', required: true },
-      { name: 'commands', type: 'object', required: true, description: 'DesignCommand[]（不含 id/transactionId）' },
+      { name: 'commands', type: 'command[]', required: true, description: 'DesignCommand[]（不含 id/transactionId）' },
       { name: 'assumptions', type: 'string[]', required: false },
       { name: 'needsUserConfirm', type: 'string[]', required: false },
     ],
@@ -170,13 +174,27 @@ function definitionOf(name: string): ToolDefinition | null {
   return DEFINITIONS.find((definition) => definition.name === name) ?? null;
 }
 
-function fieldSpecToJson(spec: ToolFieldSpec): Record<string, unknown> {
+function fieldSpecToJson(spec: RegistryToolFieldSpec): Record<string, unknown> {
   const base: Record<string, unknown> =
-    spec.type === 'string[]'
-      ? { type: 'array', items: { type: 'string' } }
-      : spec.type === 'object'
-        ? { type: 'object' }
-        : { type: spec.type };
+    spec.type === 'command[]'
+      ? {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              type: { type: 'string' },
+              payload: { type: 'object', additionalProperties: true },
+              rationale: { type: 'string' },
+            },
+            required: ['type', 'payload'],
+          },
+        }
+      : spec.type === 'string[]'
+        ? { type: 'array', items: { type: 'string' } }
+        : spec.type === 'object'
+          ? { type: 'object' }
+          : { type: spec.type };
   if (spec.description !== undefined) base.description = spec.description;
   if (spec.type === 'number') {
     if (spec.min !== undefined) base.minimum = spec.min;

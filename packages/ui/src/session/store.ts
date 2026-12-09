@@ -28,6 +28,8 @@ import type {
   AiMemorySettings,
   AiPlanCard,
   AiSessionSummary,
+  AiUsageHistory,
+  AiUsageHistoryQuery,
   AeroAirfoilPolarData,
   AeroWorkspaceSetup,
   CheckReportLike,
@@ -41,6 +43,7 @@ import type {
   DocumentLike,
   DragHandlePort,
   EditorPorts,
+  FairingRebuildResult,
   HistoryEntryLike,
   McpServerState,
   UiCommand,
@@ -48,6 +51,12 @@ import type {
 import { DEFAULT_CAMERA, fitView as fitCamera, orbitBy, panBy, standardView, zoomBy, type OrbitCamera, type StandardView, type ViewportSize } from '../scene/camera'
 import { buildScene, selectionBounds } from '../scene/sceneModel'
 import { reduceAgentEvent } from './agent-state'
+import { modelingActivityDetail, modelingOperationSummary } from './modeling-activity'
+import { ParametricCandidateLedger } from './parametric-candidates'
+import { createParametricWorkflowBus } from './parametric-workflow-bus'
+import { previewFuseFilletWorkflow, type FuseFilletInput } from './fairing-workflow'
+import { FairingRebuildScheduler } from './fairing-rebuild-scheduler'
+import { finalizeParametricCandidate, inspectParametricCandidateWorkflow, previewParametricCandidate } from './parametric-workflow'
 import type { AxisId, GizmoMode, GizmoSpace } from '../interaction/transform'
 import { bottomFromResult, clampBottomLine, messageForError, summarizeChecks, type BottomMessage } from '../commands/messages'
 import { ancestorIds } from '../tree/deriveTree'
@@ -58,6 +67,8 @@ import {
   parseLlmDesignText,
   sha256Digest,
   validateDesignCandidate,
+  getModelingContext,
+  measureGeometry,
   type FastLDADocument,
 } from '@fastlda/io'
 
@@ -118,6 +129,7 @@ export interface AiState {
   capabilities: AiCapabilities | null
   attachments: CopilotAttachment[]
   sessions: AiSessionSummary[]
+  usageHistory: AiUsageHistory | null
   consultations: AiConsultRecord[]
   consultBusy: boolean
   checkpoints: AiCheckpointSummary[]
@@ -163,6 +175,8 @@ export interface EditorSnapshot {
   fieldErrors: Record<string, { message: string; helpAnchor?: string }>
   /** 刚被检查结果定位过的参数（右栏高亮 3 秒由组件处理）。 */
   focusedParam: { componentId: ComponentId; param: string } | null
+  /** 派生融合的工作区状态；不写回源配方，也不冒充最新几何。 */
+  fairingRebuilds: Record<ComponentId, FairingRebuildResult>
 }
 
 export interface EditorStoreOptions {
@@ -207,6 +221,8 @@ export class EditorStore {
   private aiActivitySequence = 0
   private aiPersistTimer: ReturnType<typeof setTimeout> | null = null
   private aiRestoreAttempted = false
+  private parametricCandidates = new ParametricCandidateLedger()
+  private readonly fairingRebuilds: FairingRebuildScheduler
 
   constructor(opts: EditorStoreOptions) {
     this.ports = opts.ports
@@ -236,9 +252,9 @@ export class EditorStore {
       checks: null,
       ai: {
         busy: false, prompt: '', preview: null, candidateReport: null, currentPlan: null, message: null, messages: [],
-        webSearchEnabled: false, includeDesign: true, includeHistory: true, autoApply: false,
+        webSearchEnabled: true, includeDesign: true, includeHistory: true, autoApply: false,
         mode: 'approval', reasoningEffort: null, sessionId: `session_${now()}`, sessionTitle: '新会话',
-        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [], evidence: { graphs: [], artifacts: [] }, memories: [], memorySettings: { enabled: true, includeEpisodes: true, maxContextRecords: 4, maxContextChars: 2500 },
+        currentRunId: null, streamingText: null, activities: [], pendingApproval: null, capabilities: null, attachments: [], sessions: [], usageHistory: null, consultations: [], consultBusy: false, checkpoints: [], mcpServers: [], agents: [], evidence: { graphs: [], artifacts: [] }, memories: [], memorySettings: { enabled: true, includeEpisodes: true, maxContextRecords: 4, maxContextChars: 2500 },
       },
       canUndo: opts.ports.bus.canUndo?.() ?? false,
       canRedo: opts.ports.bus.canRedo?.() ?? false,
@@ -246,12 +262,20 @@ export class EditorStore {
       fileName: null,
       fieldErrors: {},
       focusedParam: null,
+      fairingRebuilds: {},
     }
+    this.fairingRebuilds = new FairingRebuildScheduler(opts.ports, {
+      document: () => this.ports.document.getDocument(),
+      mode: () => this.snap.ai.mode,
+      publish: fairingRebuilds => this.set({ fairingRebuilds }),
+    })
     this.unsubscribeDoc = opts.ports.document.subscribe(() => this.onDocumentChanged())
     this.unsubscribeAi = opts.ports.ai?.subscribe?.(event => this.onAiEvent(event)) ?? null
+    this.fairingRebuilds.onDocumentChanged()
   }
 
   dispose(): void {
+    this.fairingRebuilds.dispose()
     this.unsubscribeDoc()
     this.unsubscribeAi?.()
     if (this.aiPersistTimer) clearTimeout(this.aiPersistTimer)
@@ -290,6 +314,24 @@ export class EditorStore {
       canRedo: this.ports.bus.canRedo?.() ?? this.snap.canRedo,
       fieldErrors: {},
     })
+    this.fairingRebuilds.onDocumentChanged()
+  }
+
+  /** 手动重建或 AI 的显式调用；自动模式走后台调度，不创建审批请求。 */
+  async rebuildFuseFillet(componentId: ComponentId): Promise<boolean> {
+    if (this.snap.ai.mode === 'plan') {
+      this.set({ ai: { ...this.snap.ai, message: '计划模式不会修改设计；请切换到审批或自动模式。' } })
+      return false
+    }
+    if (!this.ports.fairingGeometry?.rebuild) {
+      this.set({ ai: { ...this.snap.ai, message: '当前桌面端未提供光顺配方重建能力' } })
+      return false
+    }
+    const applied = await this.fairingRebuilds.rebuildNow(componentId)
+    if (!applied && this.snap.fairingRebuilds[componentId]?.status === 'rebuild_failed') {
+      this.set({ notice: { text: this.snap.fairingRebuilds[componentId]!.message ?? '重建失败，旧结果已保留', tone: 'error' } })
+    }
+    return applied
   }
 
   // ───────────────────────────── 选择（会话状态） ─────────────────────────────
@@ -651,6 +693,7 @@ export class EditorStore {
 
   /** 端口侧的文档被整体替换后（打开项目 / 崩溃恢复），把会话状态对齐到新文档。 */
   reloadFromPort(): void {
+    this.parametricCandidates = new ParametricCandidateLedger()
     this.unsubscribeDoc()
     this.unsubscribeDoc = this.ports.document.subscribe(() => this.onDocumentChanged())
     const doc = this.ports.document.getDocument()
@@ -667,6 +710,7 @@ export class EditorStore {
       canUndo: this.ports.bus.canUndo?.() ?? false,
       canRedo: this.ports.bus.canRedo?.() ?? false,
     })
+    this.fairingRebuilds.reset()
   }
 
   async exportGlb(): Promise<void> {
@@ -767,6 +811,7 @@ export class EditorStore {
     const mode = patch.mode ?? this.snap.ai.mode
     const autoApply = patch.mode === undefined ? patch.autoApply ?? this.snap.ai.autoApply : mode === 'auto' || mode === 'develop'
     this.set({ ai: { ...this.snap.ai, ...patch, mode, autoApply } })
+    this.fairingRebuilds.schedule()
     this.persistAiSession()
   }
 
@@ -825,6 +870,7 @@ export class EditorStore {
   }
 
   private applyAiSession(session: { id: string; title?: string; mode: CopilotMode; reasoningEffort: CopilotEffort; messages: AiChatMessage[]; activities: AiActivity[]; attachments: CopilotAttachment[] }): void {
+    this.parametricCandidates = new ParametricCandidateLedger()
     if (this.snap.ai.preview) this.ports.bus.rejectPreview?.(this.snap.ai.preview.previewId)
     this.aiMessageSequence = Math.max(this.aiMessageSequence, session.messages.length)
     this.set({ ai: {
@@ -840,6 +886,19 @@ export class EditorStore {
   async refreshAiSessions(): Promise<void> {
     const sessions = await this.ports.ai?.listSessions?.()
     if (sessions) this.set({ ai: { ...this.snap.ai, sessions } })
+  }
+
+  async refreshAiUsageHistory(query: AiUsageHistoryQuery = {}): Promise<AiUsageHistory | null> {
+    const read = this.ports.ai?.getUsageHistory
+    if (!read) return null
+    try {
+      const history = await read(query)
+      this.set({ ai: { ...this.snap.ai, usageHistory: history, message: null } })
+      return history
+    } catch (error) {
+      this.set({ ai: { ...this.snap.ai, message: `历史用量读取失败：${error instanceof Error ? error.message : String(error)}` } })
+      return null
+    }
   }
 
   async refreshAiConsultations(): Promise<void> {
@@ -1143,6 +1202,7 @@ export class EditorStore {
       return
     }
     if (event.type === 'native.call') {
+      this.recordModelingActivity(event)
       void this.executeNativeCall(event)
       return
     }
@@ -1163,15 +1223,41 @@ export class EditorStore {
       this.set({ ai: { ...this.snap.ai, pendingApproval: null } })
     }
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+      const status: AiActivity['status'] = event.type === 'run.failed' ? 'error' : event.type === 'run.cancelled' ? 'cancelled' : 'ok'
+      const activities = this.snap.ai.activities.map(activity => activity.status !== 'running' || (activity.aiRunId !== undefined && activity.aiRunId !== event.aiRunId) ? activity : {
+        ...activity, status,
+        summary: activity.type === 'thought.summary' ? `本轮已${status === 'ok' ? '完成' : status === 'cancelled' ? '取消' : '结束'}` : activity.summary,
+      })
       this.set({ ai: {
-        ...this.snap.ai, busy: false, currentRunId: null, streamingText: null, pendingApproval: null,
+        ...this.snap.ai, activities, busy: false, currentRunId: null, streamingText: null, pendingApproval: null,
         message: event.type === 'run.failed' ? event.error?.message ?? this.snap.ai.message : this.snap.ai.message,
       } })
       this.persistAiSession()
     }
-    if (event.type === 'model.started' || event.type === 'model.completed' || event.type === 'tool.started' || event.type === 'tool.completed' || event.type === 'tool.failed' || event.type === 'notice') {
-      const id = event.callId ? `tool:${event.callId}` : `activity:${++this.aiActivitySequence}`
-      const summary = event.summary ?? event.message ?? (event.toolName ? `${event.toolName} · ${event.type.endsWith('started') ? '执行中' : event.type.endsWith('completed') ? '完成' : '失败'}` : event.type)
+    if (event.type === 'model.completed') {
+      const activities = this.snap.ai.activities.map(activity => activity.type === 'model.started' && activity.status === 'running' && activity.aiRunId === event.aiRunId
+        ? { ...activity, status: event.status === 'error' ? 'error' as const : event.status === 'cancelled' ? 'cancelled' as const : 'ok' as const, summary: `${activity.summary} · 本次调用已结束` }
+        : activity)
+      this.set({ ai: { ...this.snap.ai, activities } })
+    }
+    if (event.type === 'model.reasoning') {
+      const id = `reasoning:${event.aiRunId}`
+      const previous = this.snap.ai.activities.find(item => item.id === id)
+      const activity: AiActivity = {
+        id, type: event.type, status: event.status ?? 'running',
+        summary: event.summary ?? '模型思考（接口返回）',
+        detail: event.message ?? previous?.detail ?? '',
+        timestampMs: event.timestampMs, aiRunId: event.aiRunId,
+      }
+      const activities = [...this.snap.ai.activities]
+      const index = activities.findIndex(item => item.id === id)
+      if (index >= 0) activities[index] = { ...activities[index]!, ...activity }
+      else activities.push(activity)
+      this.set({ ai: { ...this.snap.ai, activities: activities.slice(-60) } })
+    }
+    if (event.type === 'thought.summary' || event.type === 'model.started' || event.type === 'model.completed' || event.type === 'tool.started' || event.type === 'tool.completed' || event.type === 'tool.failed' || event.type === 'notice') {
+      const id = event.type === 'thought.summary' ? `thought:${event.aiRunId}:${++this.aiActivitySequence}` : event.callId ? `tool:${event.callId}` : `activity:${++this.aiActivitySequence}`
+      const summary = event.summary ?? event.message ?? (event.toolName?.startsWith('design.task_') ? modelingOperationSummary(event.toolName, event.args ?? {}) : event.toolName ? `${event.toolName} · ${event.type.endsWith('started') ? '执行中' : event.type.endsWith('completed') ? '完成' : '失败'}` : event.type)
       let detail = event.error ? `${event.error.code}: ${event.error.message}${event.error.hint ? `\n${event.error.hint}` : ''}` : undefined
       if (!detail && event.result !== undefined) {
         try { detail = JSON.stringify(event.result, null, 2).slice(0, 3000) } catch { detail = String(event.result).slice(0, 1000) }
@@ -1179,9 +1265,9 @@ export class EditorStore {
       const activity: AiActivity = {
         id, type: event.type, ...(event.toolName ? { toolName: event.toolName } : {}),
         status: event.status ?? (event.type.endsWith('failed') ? 'error' : event.type.endsWith('started') ? 'running' : 'ok'),
-        summary, ...(detail ? { detail } : {}), timestampMs: event.timestampMs,
+        summary, ...(detail ? { detail } : {}), timestampMs: event.timestampMs, aiRunId: event.aiRunId,
         ...(event.type === 'model.completed' ? {
-          aiRunId: event.aiRunId,
+          ...(event.callId ? { callId: event.callId } : {}),
           ...(event.requestedModel ? { requestedModel: event.requestedModel } : {}),
           ...(event.actualModel !== undefined ? { actualModel: event.actualModel } : {}),
           ...(event.reasoningEffort !== undefined ? { reasoningEffort: event.reasoningEffort } : {}),
@@ -1197,14 +1283,96 @@ export class EditorStore {
     }
   }
 
+  private recordModelingActivity(event: AiRunEvent, result?: unknown): void {
+    if (!event.callId || !event.toolName) return
+    const failed = typeof result === 'object' && result !== null && (result as { ok?: unknown }).ok === false
+    const previous = this.snap.ai.activities.find(item => item.id === `tool:${event.callId}`)
+    const activity: AiActivity = {
+      id: `tool:${event.callId}`, type: result === undefined ? 'native.call' : 'native.completed',
+      toolName: event.toolName, aiRunId: event.aiRunId,
+      status: result === undefined ? 'running' : failed ? 'error' : 'ok',
+      summary: modelingOperationSummary(event.toolName, event.args ?? {}, result),
+      detail: result === undefined ? `输入：${modelingActivityDetail(event.args ?? {})}` : `${previous?.detail ?? ''}\n结果：${modelingActivityDetail(result)}`,
+      timestampMs: previous?.timestampMs ?? event.timestampMs,
+    }
+    const activities = [...this.snap.ai.activities]
+    const index = activities.findIndex(item => item.id === activity.id)
+    if (index >= 0) activities[index] = activity
+    else activities.push(activity)
+    this.set({ ai: { ...this.snap.ai, activities: activities.slice(-60) } })
+  }
+
   private async executeNativeCall(event: AiRunEvent): Promise<void> {
     const respond = this.ports.ai?.respondNative
-    if (!event.callId || !event.toolName || !respond) return
+    if (!event.callId || !event.toolName) return
+    if (!respond) {
+      this.recordModelingActivity(event, { ok: false, code: 'E_NATIVE_UNAVAILABLE', message: '当前界面无法执行原生建模调用' })
+      return
+    }
+    // 先让“执行中”状态离开当前事件栈，再运行可能耗时的真实几何与预览操作。
+    await Promise.resolve()
     let response: unknown
     try {
       const name = event.toolName
       const args = event.args ?? {}
-      if (name.startsWith('aero.')) {
+      if (name === 'design.commit_preview') {
+        response = this.commitTaskPreview(args, event.taskGraphId)
+      } else if (name === 'design.fuse_fillet') {
+        const evaluated = await this.previewFairing(args as unknown as FuseFilletInput)
+        const session = evaluated.preview
+        this.set({ ai: { ...this.snap.ai, preview: {
+          previewId: session.id, baseRevision: session.baseRevision, summary: evaluated.intent,
+          affectedIds: [...session.affectedIds], commands: session.commands as unknown as UiCommand[],
+          candidate: true, candidateDocument: session.shadowDocument as unknown as DocumentLike,
+          candidateReport: evaluated.candidateReport,
+          ...(session.diff ? { diff: session.diff } : {}),
+        }, message: null } })
+        response = {
+          intent: evaluated.intent, evidence: evaluated.evidence,
+          preview: {
+            previewId: session.id, baseRevision: session.baseRevision, commands: session.commands,
+            affectedIds: session.affectedIds, warnings: session.warnings, diff: session.diff,
+          },
+        }
+      } else if (name === 'design.rebuild_fairing') {
+        const componentId = typeof args.componentId === 'string' ? args.componentId : ''
+        if (!componentId) throw new Error('E_SCHEMA: componentId 必填')
+        const applied = await this.rebuildFuseFillet(componentId)
+        if (!applied) {
+          const error = new Error(this.snap.fairingRebuilds[componentId]?.message ?? this.snap.ai.message ?? '重建未应用；可能正在执行或源已缺失') as Error & { code: string }
+          error.code = 'E_FAIRING_REBUILD_FAILED'
+          throw error
+        }
+        response = { componentId, applied: true, revision: this.snap.revision, message: '已保留派生 ID 完成重建，可单次撤销。' }
+      } else if (name === 'design.preview_parametric_edit') {
+        response = previewParametricCandidate(createParametricWorkflowBus(this.ports, () => this.snap.revision), this.parametricCandidates, args)
+      } else if (name === 'design.inspect_candidate') {
+        response = inspectParametricCandidateWorkflow(createParametricWorkflowBus(this.ports, () => this.snap.revision), this.parametricCandidates, args)
+      } else if (name === 'design.finalize_candidate') {
+        const finalized = finalizeParametricCandidate(createParametricWorkflowBus(this.ports, () => this.snap.revision), this.parametricCandidates, args)
+        const session = finalized.preview
+        this.set({ ai: { ...this.snap.ai, preview: {
+          previewId: session.id,
+          baseRevision: session.baseRevision,
+          summary: finalized.intent,
+          affectedIds: [...session.affectedIds],
+          commands: session.commands as unknown as UiCommand[],
+          candidate: true,
+          candidateDocument: session.shadowDocument as unknown as DocumentLike,
+          ...(session.diff ? { diff: session.diff } : {}),
+        }, message: null } })
+        response = {
+          intent: finalized.intent,
+          preview: {
+            previewId: session.id,
+            baseRevision: session.baseRevision,
+            commands: session.commands,
+            affectedIds: session.affectedIds,
+            warnings: session.warnings,
+            diff: session.diff,
+          },
+        }
+      } else if (name.startsWith('aero.')) {
         const workspace = this.ports.aeroWorkspace
         if (!workspace) throw new Error('E_AERO_UNAVAILABLE: 当前环境未接入共享计算工作区')
         if (name === 'aero.get_capabilities') {
@@ -1237,6 +1405,10 @@ export class EditorStore {
         this.select(ids); response = { selection: ids }
       } else if (name === 'view.fit') {
         this.fitToSelection(); response = { fitted: true, selection: this.snap.selection }
+      } else if (name === 'design.get_modeling_context') {
+        response = getModelingContext(this.snap.document as unknown as FastLDADocument, args, { selection: this.snap.selection })
+      } else if (name === 'geometry.measure') {
+        response = measureGeometry(this.snap.document as unknown as FastLDADocument, args, { selection: this.snap.selection })
       } else if (name === 'checks.run') {
         if (!this.ports.checks) throw new Error('E_CHECKS_UNAVAILABLE: 当前环境未接入检查器')
         const report = this.ports.checks.run(this.snap.document)
@@ -1261,9 +1433,15 @@ export class EditorStore {
       } else throw new Error(`E_NATIVE_UNKNOWN: ${name}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      response = { ok: false, code: message.match(/^(?:AI|E)_[A-Z_]+/)?.[0] ?? 'E_NATIVE_FAILED', message }
+      const structuredCode = typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : undefined
+      response = { ok: false, code: structuredCode ?? message.match(/^(?:AI|E)_[A-Z_]+/)?.[0] ?? 'E_NATIVE_FAILED', message }
     }
-    await respond(event.callId, response)
+    this.recordModelingActivity(event, response)
+    // 主进程只取最新设计快照；真实工具返回给模型的内容不包含整份文档。
+    const result = typeof response === 'object' && response !== null ? response as Record<string, unknown> : { result: response }
+    await respond(event.callId, { ...result, document: this.snap.document })
   }
 
   async refreshAiCapabilities(): Promise<void> {
@@ -1333,9 +1511,81 @@ export class EditorStore {
     this.persistAiSession()
   }
 
+  private previewFairing(input: FuseFilletInput): ReturnType<typeof previewFuseFilletWorkflow> {
+    const geometry = this.ports.fairingGeometry
+    if (!geometry) {
+      const error = new Error('当前桌面端未提供光顺融合几何能力') as Error & { code: string }
+      error.code = 'E_NATIVE_UNAVAILABLE'
+      throw error
+    }
+    return previewFuseFilletWorkflow(createParametricWorkflowBus(this.ports, () => this.snap.revision), input, geometry)
+  }
+
+  /** 长程执行器的内部提交：复用候选、版本守卫与撤销，不接受无任务上下文的提交。 */
+  private commitTaskPreview(args: Record<string, unknown>, taskGraphId?: string): Record<string, unknown> {
+    if (!taskGraphId) throw new Error('AI_E_PERMISSION_DENIED: 缺少长程任务上下文')
+    if (this.snap.ai.mode !== 'auto' && this.snap.ai.mode !== 'develop') throw new Error('AI_E_PERMISSION_DENIED: 长程自动提交需要自动模式')
+    const inputs = [typeof args.previewId === 'string', typeof args.candidateText === 'string', Array.isArray(args.commands)].filter(Boolean).length
+    if (inputs !== 1) throw new Error('E_TASK_COMMIT_INPUT: 必须且只能提供 previewId、candidateText 或 commands 之一')
+    const previousPreviewId = this.snap.ai.preview?.previewId
+    if (typeof args.candidateText === 'string') {
+      this.previewGeneratedDesign(args.candidateText, true)
+    } else if (Array.isArray(args.commands)) {
+      if (!this.ports.bus.preview) throw new Error('E_NATIVE_UNAVAILABLE: 当前命令层不支持候选预览')
+      const baseRevision = typeof args.baseRevision === 'number' ? args.baseRevision : this.snap.revision
+      const commands = args.commands as UiCommand[]
+      const session = this.ports.bus.preview(commands, { source: 'ai', baseRevision, label: typeof args.intent === 'string' ? args.intent : '长程建模节点' })
+      if ('ok' in session) throw new Error(session.error?.message ?? 'E_TASK_PREVIEW_FAILED: 候选未通过命令预览')
+      this.set({ ai: { ...this.snap.ai, preview: {
+        previewId: session.id, baseRevision: session.baseRevision, summary: typeof args.intent === 'string' ? args.intent : '长程建模节点',
+        affectedIds: [...(session.affectedIds ?? [])], commands,
+        ...(session.shadowDocument ? { candidate: true as const, candidateDocument: session.shadowDocument } : {}),
+        ...(session.diff ? { diff: session.diff } : {}),
+      }, message: null } })
+    }
+    const preview = this.snap.ai.preview
+    if (!preview || (typeof args.candidateText === 'string' && preview.previewId === previousPreviewId)) {
+      throw new Error(`E_TASK_PREVIEW_NOT_READY: ${this.snap.ai.message ?? '候选未通过本地校验'}`)
+    }
+    if (typeof args.previewId === 'string' && preview.previewId !== args.previewId) throw new Error('E_TASK_PREVIEW_MISMATCH: 当前预览与指定 previewId 不一致')
+    const beforeRevision = this.snap.revision
+    this.applyAiPreview(true)
+    if (this.snap.revision === beforeRevision) throw new Error(`E_TASK_COMMIT_FAILED: ${this.snap.ai.message ?? '预览未应用'}`)
+    return { applied: true, previewId: preview.previewId, baseRevision: preview.baseRevision, revision: this.snap.revision }
+  }
+
+  /** 两两融合：手动选择与 AI 调用共用同一构建器、候选报告和撤销事务。 */
+  async previewFuseFillet(input: FuseFilletInput): Promise<boolean> {
+    if (this.snap.ai.busy) return false
+    if (this.snap.ai.mode === 'plan') {
+      this.set({ ai: { ...this.snap.ai, message: '计划模式不会执行融合；请切换到审批或自动模式。' } })
+      return false
+    }
+    this.set({ ai: { ...this.snap.ai, busy: true, message: null } })
+    try {
+      const evaluated = await this.previewFairing(input)
+      const session = evaluated.preview
+      this.set({ ai: {
+        ...this.snap.ai, busy: false, message: null,
+        preview: {
+          previewId: session.id, baseRevision: session.baseRevision, summary: evaluated.intent,
+          affectedIds: [...session.affectedIds], commands: session.commands as unknown as UiCommand[],
+          candidate: true, candidateDocument: session.shadowDocument as unknown as DocumentLike,
+          candidateReport: evaluated.candidateReport,
+          ...(session.diff ? { diff: session.diff } : {}),
+        },
+      } })
+      return true
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : 'E_FAIRING_FAILED'
+      this.set({ ai: { ...this.snap.ai, busy: false, message: `${code}: ${error instanceof Error ? error.message : String(error)}` } })
+      return false
+    }
+  }
+
   /** 从当前文本生成隔离候选；解析、编译、干跑任何一步失败都不会碰正式文档。 */
-  previewGeneratedDesign(text = this.snap.ai.prompt): void {
-    if (this.snap.ai.busy) return
+  previewGeneratedDesign(text = this.snap.ai.prompt, allowBusy = false): void {
+    if (this.snap.ai.busy && !allowBusy) return
     if (!text.trim()) {
       this.set({ ai: { ...this.snap.ai, message: '请先粘贴生成树或严格设计树 JSON。' } })
       return
@@ -1560,9 +1810,12 @@ export class EditorStore {
     const enabledTools = this.snap.ai.capabilities
       ? [...this.snap.ai.capabilities.tools.filter(tool => tool.enabled).map(tool => tool.name),
         'design.get_state', 'design.get_selection', 'design.list_parts', 'design.query_spatial',
-        'design.get_available_rules', 'design.validate', 'design.preview_commands']
+        'design.get_available_rules', 'design.validate', 'design.preview_commands',
+        'design.get_modeling_context', 'geometry.measure',
+        'design.preview_parametric_edit', 'design.inspect_candidate', 'design.finalize_candidate']
       : undefined
     const previousPreview = this.snap.ai.preview
+    this.parametricCandidates = new ParametricCandidateLedger()
     if (previousPreview) this.ports.bus.rejectPreview?.(previousPreview.previewId)
     this.appendAiMessage('user', prompt)
     this.set({ ai: { ...this.snap.ai, busy: true, prompt: '', preview: null, candidateReport: null, currentPlan: null, streamingText: null, message: null, pendingApproval: null, activities: [] } })
@@ -1592,7 +1845,11 @@ export class EditorStore {
         return
       }
       if (result.preview) {
-        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, preview: result.preview, message: null } })
+        const currentPreview = this.snap.ai.preview
+        const preview = currentPreview?.previewId === result.preview.previewId && currentPreview.candidateDocument
+          ? { ...result.preview, candidate: true as const, candidateDocument: currentPreview.candidateDocument }
+          : result.preview
+        this.set({ ai: { ...this.snap.ai, busy: false, currentRunId: null, preview, message: null } })
         if (this.snap.ai.autoApply && this.snap.ai.mode !== 'plan') {
           this.appendAiMessage('assistant', result.preview.summary || '修改方案已生成')
           this.applyAiPreview(true)
@@ -1613,10 +1870,7 @@ export class EditorStore {
     const bus = this.ports.bus
     const preview = this.snap.ai.preview
     if (!preview) return
-    if (automatic && preview.candidate) {
-      this.set({ ai: { ...this.snap.ai, message: '完整设计候选必须由你明确确认；自动模式不会自行接受。' } })
-      return
-    }
+    // 自动模式允许应用已通过结构、几何与需求校验的候选；计划模式仍强制只读。
     if (this.snap.ai.mode === 'plan') {
       this.set({ ai: { ...this.snap.ai, message: '计划模式不会提交修改；请先切换到审批或自动模式。' } })
       return

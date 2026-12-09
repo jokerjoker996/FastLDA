@@ -19,7 +19,8 @@ import {
   componentSetFrame,
   componentSetMount,
   componentSetParam,
-  componentSetParams
+  componentSetParams,
+  componentUpdateDerived
 } from './component.js';
 import { relationRemove, relationUpdateRule, relationUpsert } from './relation.js';
 import { componentArray, componentCoaxial, componentMirror } from './operations.js';
@@ -57,6 +58,7 @@ export const COMMAND_SPECS: readonly LooseSpec[] = Object.freeze([
   docInitFromTemplate,
   candidateImport,
   componentCreate,
+  componentUpdateDerived,
   componentDelete,
   componentReparent,
   componentSetFrame,
@@ -146,6 +148,7 @@ export type {
   ComponentSetFramePayload,
   ComponentSetMountPayload,
   ComponentSetParamPayload,
+  ComponentUpdateDerivedPayload,
   SetParamItem
 } from './component.js';
 export { componentsReferencingAirfoil } from './airfoil.js';

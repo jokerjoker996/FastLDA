@@ -8,13 +8,15 @@ export interface UsageDialogProps {
   summary: SessionUsageSummary
   onClose: () => void
   onHelp: () => void
+  title?: string
+  subtitle?: string
 }
 
 const sourceLabels: Record<ModelUsageEntry['source'], string> = { conversation: '对话', subagent: '子任务', consult: '会话咨询' }
-const sectionTitle: CSSProperties = { margin: '24px 0 10px', font: FONT.panelTitle, color: COLORS.text }
+const sectionTitle: CSSProperties = { margin: '22px 0 10px', font: FONT.panelTitle, color: COLORS.text }
 const numeric: CSSProperties = { font: FONT.numeric, fontVariantNumeric: 'tabular-nums' }
 
-export function UsageDialog({ summary, onClose, onHelp }: UsageDialogProps): ReactNode {
+export function UsageDialog({ summary, onClose, onHelp, title = '模型用量', subtitle = '当前会话 · 公开按量估算' }: UsageDialogProps): ReactNode {
   const closeRef = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -24,55 +26,14 @@ export function UsageDialog({ summary, onClose, onHelp }: UsageDialogProps): Rea
     return () => { document.removeEventListener('keydown', onKey); previous?.focus() }
   }, [onClose])
 
-  const entries = useMemo(() => [...summary.entries].sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id)), [summary.entries])
-  const timeline = useMemo(() => buildCostTimeline(summary.entries), [summary.entries])
-  const costParts = useMemo(() => summary.entries.reduce((parts, entry) => ({
-    uncached: parts.uncached + (entry.execution.cost?.uncachedInputCny ?? 0),
-    cached: parts.cached + (entry.execution.cost?.cachedInputCny ?? 0),
-    output: parts.output + (entry.execution.cost?.outputCny ?? 0),
-  }), { uncached: 0, cached: 0, output: 0 }), [summary.entries])
-
   return (
     <div onMouseDown={event => { if (event.target === event.currentTarget) onClose() }} style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'grid', placeItems: 'center', padding: 16, background: 'rgba(32,41,50,0.24)' }}>
-      <section role="dialog" aria-modal="true" aria-label="模型用量与费用" style={{ width: 'min(720px, 100%)', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', borderRadius: 12, border: `1px solid ${COLORS.border}`, background: COLORS.panel, boxShadow: '0 20px 56px rgba(32,41,50,0.18)', color: COLORS.text, font: FONT.body }}>
+      <section role="dialog" aria-modal="true" aria-label="模型用量与费用" style={{ width: 'min(720px, 100%)', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', borderRadius: 14, border: `1px solid ${COLORS.border}`, background: COLORS.panel, boxShadow: '0 20px 56px rgba(32,41,50,0.18)', color: COLORS.text, font: FONT.body }}>
         <header style={{ position: 'sticky', top: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: `1px solid ${COLORS.border}`, background: COLORS.panel }}>
-          <div><div style={{ font: FONT.title }}>模型用量</div><div style={{ marginTop: 2, color: COLORS.textDim }}>当前会话 · 公开按量估算</div></div>
+          <div><div style={{ font: FONT.title }}>{title}</div><div style={{ marginTop: 2, color: COLORS.textDim }}>{subtitle}</div></div>
           <button ref={closeRef} type="button" aria-label="关闭用量视图" onClick={onClose} style={{ width: 30, height: 30, border: 0, borderRadius: 6, background: 'transparent', color: COLORS.textDim, fontSize: 20, cursor: 'pointer' }}>×</button>
         </header>
-
-        <div style={{ padding: '0 20px 16px' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 20, padding: '22px 0 20px', borderBottom: `1px solid ${COLORS.border}` }}>
-            <div>
-              <div style={{ color: COLORS.textDim }}>{summary.totalCny !== null ? '估算费用' : '完整费用未知'}</div>
-              <div style={{ marginTop: 4, font: summary.totalCny !== null ? '600 34px "Segoe UI", system-ui, sans-serif' : '600 25px "Segoe UI", system-ui, sans-serif', letterSpacing: '-0.02em' }}>
-                {summary.totalCny !== null ? `¥${formatCny(summary.totalCny)}` : `可估算部分 ¥${formatCny(summary.knownCny)}`}
-              </div>
-              <div style={{ marginTop: 5, color: COLORS.textDim }}>{summary.incomplete ? '部分记录未定价或计量不完整' : '按当前公开价格规则计算'}</div>
-            </div>
-            <div style={{ textAlign: 'right', paddingLeft: 20, borderLeft: `1px solid ${COLORS.border}` }}>
-              <div style={{ font: '600 25px "Segoe UI", system-ui, sans-serif' }}>{summary.modelCalls}</div>
-              <div style={{ color: COLORS.textDim }}>次模型调用</div>
-            </div>
-          </div>
-
-          <h2 style={sectionTitle}>Token 构成</h2>
-          <TokenBar summary={summary} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 110px 100px', gap: 8, marginTop: 12, color: COLORS.textDim }}>
-            <span>费用分项</span><span style={{ textAlign: 'right' }}>Token</span><span style={{ textAlign: 'right' }}>估算</span>
-            <CostRow color={COLORS.accent} label="输入 · 未命中缓存" tokens={summary.uncachedPromptTokens} cost={costParts.uncached} />
-            <CostRow color="#8aa7d8" label="输入 · 缓存命中" tokens={summary.cachedTokens} cost={costParts.cached} />
-            <CostRow color={COLORS.textDim} label="输出" tokens={summary.completionTokens} cost={costParts.output} />
-          </div>
-          {summary.usageIncomplete ? <div style={{ marginTop: 8, color: COLORS.textDim }}>部分 Token 未报告，构成条仅表示已报告数量。</div> : null}
-
-          {timeline.length ? <CostTimeline points={timeline} /> : <div style={{ ...sectionTitle, color: COLORS.textDim }}>暂无可绘制的费用记录</div>}
-
-          <h2 style={sectionTitle}>调用明细</h2>
-          <div role="table" aria-label="模型调用明细" style={{ borderTop: `1px solid ${COLORS.border}` }}>
-            {entries.map(entry => <UsageRow key={entry.id} entry={entry} />)}
-          </div>
-        </div>
-
+        <div style={{ padding: '18px 20px' }}><UsageReport summary={summary} /></div>
         <footer style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 20px', borderTop: `1px solid ${COLORS.border}`, color: COLORS.textDim }}>
           <span>估算不等于实际扣款，账单以服务商为准。</span>
           <Btn label="计费说明" subtle onClick={onHelp} />
@@ -82,19 +43,67 @@ export function UsageDialog({ summary, onClose, onHelp }: UsageDialogProps): Rea
   )
 }
 
+/** 当前会话弹窗与能力中心历史页共用的真实汇总、Token、费用曲线和逐条明细。 */
+export function UsageReport({ summary }: { summary: SessionUsageSummary }): ReactNode {
+  const entries = useMemo(() => [...summary.entries].sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id)), [summary.entries])
+  const timeline = useMemo(() => buildCostTimeline(summary.entries), [summary.entries])
+  const costParts = useMemo(() => summary.entries.reduce((parts, entry) => ({
+    uncached: parts.uncached + (entry.execution.cost?.uncachedInputCny ?? 0),
+    cached: parts.cached + (entry.execution.cost?.cachedInputCny ?? 0),
+    output: parts.output + (entry.execution.cost?.outputCny ?? 0),
+  }), { uncached: 0, cached: 0, output: 0 }), [summary.entries])
+
+  return (
+    <div>
+      <section aria-label="用量汇总卡片" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, .38fr)', gap: 16, padding: 18, border: `1px solid ${COLORS.accentDim}`, borderRadius: 12, background: `linear-gradient(135deg, ${COLORS.panel} 0%, ${COLORS.accentDim} 100%)`, boxShadow: '0 5px 18px rgba(37,99,235,.07)' }}>
+        <div>
+          <div style={{ color: COLORS.textDim }}>{summary.totalCny !== null ? '估算费用' : '费用 · 部分'}</div>
+          <div style={{ ...numeric, marginTop: 5, font: summary.totalCny !== null ? '600 32px "Segoe UI", system-ui, sans-serif' : '600 23px "Segoe UI", system-ui, sans-serif', letterSpacing: '-0.02em' }}>
+            {summary.totalCny !== null ? `¥${formatCny(summary.totalCny)}` : summary.knownCny > 0 ? `已报告 ¥${formatCny(summary.knownCny)}` : '未报告'}
+          </div>
+          <div style={{ marginTop: 6, color: COLORS.textDim }}>{summary.incomplete ? '完整价格未知；此处不计缺失费用' : '按当前公开价格规则计算'}</div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', paddingLeft: 18, borderLeft: `1px solid ${COLORS.borderStrong}` }}>
+          <div style={{ ...numeric, font: '600 28px "Segoe UI", system-ui, sans-serif' }}>{summary.modelCalls}</div>
+          <div style={{ marginTop: 3, color: COLORS.textDim }}>次模型调用</div>
+          <div style={{ marginTop: 7, color: COLORS.accent, font: FONT.aux }}>{summary.entries.length} 条唯一记录</div>
+        </div>
+      </section>
+
+      <h2 style={sectionTitle}>Token 构成</h2>
+      <TokenBar summary={summary} />
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 110px 100px', gap: 8, marginTop: 12, color: COLORS.textDim }}>
+        <span>费用分项</span><span style={{ textAlign: 'right' }}>Token</span><span style={{ textAlign: 'right' }}>已报告估算</span>
+        <CostRow color={COLORS.accent} label="输入 · 未命中缓存" tokens={summary.uncachedPromptTokens} cost={costParts.uncached} />
+        <CostRow color="#8aa7d8" label="输入 · 缓存命中" tokens={summary.cachedTokens} cost={costParts.cached} />
+        <CostRow color={COLORS.textDim} label="输出" tokens={summary.completionTokens} cost={costParts.output} />
+      </div>
+      {summary.usageIncomplete ? <div style={{ marginTop: 9, padding: 9, borderRadius: 7, background: COLORS.panelAlt, color: COLORS.textDim }}>部分 Token 未报告；汇总字段显示“未报告”，不把缺失值当作 0。逐条记录仍保留原始报告值。</div> : null}
+
+      {timeline.length ? <CostTimeline points={timeline} /> : <div style={{ ...sectionTitle, color: COLORS.textDim }}>暂无可绘制的费用记录</div>}
+
+      <h2 style={sectionTitle}>调用明细</h2>
+      <div role="table" aria-label="模型调用明细" style={{ borderTop: `1px solid ${COLORS.border}` }}>
+        {entries.map(entry => <UsageRow key={entry.id} entry={entry} />)}
+        {!entries.length ? <div style={{ padding: '18px 0', color: COLORS.textDim }}>当前范围没有已记录的模型调用。</div> : null}
+      </div>
+    </div>
+  )
+}
+
 function TokenBar({ summary }: { summary: SessionUsageSummary }): ReactNode {
   const segments = [
-    { id: 'uncached', value: summary.uncachedPromptTokens ?? 0, color: COLORS.accent, label: '未命中输入' },
-    { id: 'cached', value: summary.cachedTokens ?? 0, color: '#8aa7d8', label: '缓存输入' },
-    { id: 'output', value: summary.completionTokens ?? 0, color: COLORS.textDim, label: '输出' },
+    { id: 'uncached', value: summary.uncachedPromptTokens, color: COLORS.accent, label: '未命中输入' },
+    { id: 'cached', value: summary.cachedTokens, color: '#8aa7d8', label: '缓存输入' },
+    { id: 'output', value: summary.completionTokens, color: COLORS.textDim, label: '输出' },
   ]
-  const total = segments.reduce((sum, item) => sum + item.value, 0)
+  const total = segments.reduce((sum, item) => sum + (item.value ?? 0), 0)
   return (
     <>
       <div role="img" aria-label={`Token 构成：${segments.map(item => `${item.label} ${formatTokens(item.value)}`).join('，')}`} style={{ display: 'flex', width: '100%', height: 8, overflow: 'hidden', borderRadius: 6, background: COLORS.panelAlt }}>
-        {total > 0 ? segments.filter(item => item.value > 0).map(item => <span key={item.id} style={{ width: `${item.value / total * 100}%`, background: item.color }} />) : null}
+        {total > 0 ? segments.filter(item => (item.value ?? 0) > 0).map(item => <span key={item.id} style={{ width: `${(item.value ?? 0) / total * 100}%`, background: item.color }} />) : null}
       </div>
-      <div style={{ marginTop: 7, color: COLORS.textDim }}>{total > 0 ? `共 ${formatTokens(total)} 个已报告 Token` : 'Token 用量未报告'}</div>
+      <div style={{ marginTop: 7, color: COLORS.textDim }}>{summary.usageIncomplete ? 'Token 汇总不完整，请查看逐条已报告数据' : total > 0 ? `共 ${formatTokens(total)} 个已报告 Token` : 'Token 用量未报告'}</div>
     </>
   )
 }
@@ -123,7 +132,7 @@ function CostTimeline({ points }: { points: ReturnType<typeof buildCostTimeline>
   const date = (value: number): string => new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value))
   return (
     <div style={{ marginTop: 24 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}><h2 style={{ ...sectionTitle, margin: 0 }}>累计费用</h2><span style={{ color: COLORS.textDim }}>按调用时间顺序</span></div>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}><h2 style={{ ...sectionTitle, margin: 0 }}>累计费用</h2><span style={{ color: COLORS.textDim }}>仅含已报告费用 · 按调用时间</span></div>
       <svg role="img" aria-label={`累计费用曲线，最终 ${formatCny(points.at(-1)?.cumulativeCny ?? 0)} 元`} viewBox={`0 0 ${width} ${height}`} style={{ display: 'block', width: '100%', height: 140, marginTop: 6 }}>
         <line x1={left} y1={height - bottom} x2={width - right} y2={height - bottom} stroke={COLORS.border} />
         {points.length > 1 ? <path d={path} fill="none" stroke={COLORS.accent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /> : null}
@@ -139,6 +148,7 @@ function UsageRow({ entry }: { entry: ModelUsageEntry }): ReactNode {
   const execution = entry.execution
   const model = execution.actualModel ?? execution.requestedModel ?? '模型未报告'
   const cost = entryCostCny(entry)
+  const costLabel = cost !== null ? `¥${formatCny(cost)}` : !execution.cost || execution.cost.status === 'unavailable' ? '未报告' : '部分'
   const date = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(entry.timestampMs))
   return (
     <div role="row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, padding: '11px 0', borderBottom: `1px solid ${COLORS.border}` }}>
@@ -146,7 +156,7 @@ function UsageRow({ entry }: { entry: ModelUsageEntry }): ReactNode {
         <div style={{ font: FONT.body }}>{model}<span style={{ color: COLORS.textDim }}> · {sourceLabels[entry.source]} · {execution.modelCalls} 次</span></div>
         <div style={{ marginTop: 3, color: COLORS.textDim }}>{date} · 输入 {formatTokens(execution.usage?.promptTokens ?? null)} · 输出 {formatTokens(execution.usage?.completionTokens ?? null)}</div>
       </div>
-      <div style={{ ...numeric, alignSelf: 'center', textAlign: 'right', color: cost === null ? COLORS.textDim : COLORS.text }}>{cost === null ? '未定价' : `¥${formatCny(cost)}`}</div>
+      <div style={{ ...numeric, alignSelf: 'center', textAlign: 'right', color: cost === null ? COLORS.textDim : COLORS.text }}>{costLabel}</div>
     </div>
   )
 }

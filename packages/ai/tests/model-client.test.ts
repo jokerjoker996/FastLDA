@@ -109,6 +109,21 @@ describe('成功路径', () => {
     expect(fetchImpl.requests[1]?.body.response_format).toMatchObject({ json_schema: { strict: true } })
   })
 
+  it('json_object 使用独立线格式，结构化请求 400 映射为可回退能力缺失', async () => {
+    const fetchImpl = createScriptedFetch([{ body: okBody }, { status: 400, body: { error: { message: 'invalid_request_error' } } }])
+    const modelClient = client(fetchImpl)
+    const result = await modelClient.chat({
+      profile: makeProfile(), messages: [{ role: 'user', content: 'json mode' }],
+      responseFormat: { name: 'json_mode', schema: {}, type: 'json_object' },
+    })
+    expect(fetchImpl.requests[0]?.body.response_format).toEqual({ type: 'json_object' })
+    expect(result.requestShape.sentJsonSchema).toBe(false)
+    await expect(modelClient.chat({
+      profile: makeProfile(), messages: [{ role: 'user', content: 'schema mode' }],
+      responseFormat: { name: 'schema_mode', schema: {}, strict: true },
+    })).rejects.toMatchObject({ code: 'AI_E_CAPABILITY_MISSING', detail: { hintKey: 'help.ai.capability.jsonSchema' } })
+  })
+
   it('透传 prompt_tokens_details.cached_tokens，旧响应缺字段时为 null', async () => {
     const cachedFetch = createScriptedFetch([{
       body: {

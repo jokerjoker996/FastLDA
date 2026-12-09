@@ -20,6 +20,10 @@ export interface HarnessRunOptions {
   consultDepth?: number
   /** 缺省表示使用宿主当前启用清单；空数组表示不开放宿主工具。 */
   enabledTools?: string[]
+  /** 主进程长程执行器内部身份；不进入线协议，渲染 IPC 不得自行指定。 */
+  taskGraphId?: string
+  /** 长程节点阶段；模型阶段允许宿主对已验收预览取得提交回执。 */
+  taskPhase?: 'model' | 'tool'
 }
 
 export interface HarnessToolContext extends HarnessRunOptions {
@@ -35,6 +39,8 @@ export type HarnessEventType =
   | 'model.started'
   | 'model.completed'
   | 'model.delta'
+  | 'model.reasoning'
+  | 'thought.summary'
   | 'tool.started'
   | 'tool.completed'
   | 'tool.failed'
@@ -70,6 +76,8 @@ export interface HarnessRunEvent {
   reasoningEffort?: HarnessEffort
   usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
   cost?: ModelCostEstimate
+  /** 仅长程执行器内部使用；不发送到模型。 */
+  taskGraphId?: string
 }
 
 export type HarnessEventSink = (event: HarnessRunEvent) => void

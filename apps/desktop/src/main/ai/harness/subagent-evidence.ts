@@ -3,6 +3,7 @@
 import type { AiService, AiTurnResult, RunTurnInput } from '@fastlda/ai'
 import { createArtifactStore } from './artifact-store'
 import { createDesignRunGraphStore } from './design-run-graph'
+import { DEFAULT_DESIGN_TASK_BUDGET } from './design-task-contract'
 import type {
   ArtifactKind,
   ArtifactRef,
@@ -42,7 +43,7 @@ const OUTPUT_KIND: Record<EvidenceRole, ArtifactKind> = {
   solver: 'aero-result',
   analysis: 'constraint-report',
 }
-const BUDGET = { maxModelCalls: 64, maxToolCalls: 256, maxDurationMs: 30 * 60 * 1000 }
+const BUDGET = DEFAULT_DESIGN_TASK_BUDGET
 const REDACTED_SECRET = '[REDACTED_SECRET]'
 const REDACTED_PATH = '[REDACTED_PATH]'
 const SECRET_KEY = /^(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|authorization|credential|credentials)$/i

@@ -43,6 +43,29 @@ describe('候选几何与需求干跑 · AAA', () => {
     expect(result.contentHash).toMatch(/^sha256:/)
   })
 
+  it('AAA: 整机世界包围盒与 equals/value 兼容都可确定验收', () => {
+    // Arrange
+    const generated = candidate()
+    generated.roots[0]!.frame = { position: [10, 20, 30], rotationDeg: [0, 0, 0] }
+    generated.roots[0]!.children = []
+    const compiled = compileDesignTreeGen(generated, { seed: 'assembly-bbox', appVersion: 'test' })
+    const acceptance = [
+      { check: 'component_count', value: 1 },
+      { check: 'param_equals', ref: 'body', param: 'length', value: 600 },
+      { check: 'assembly_bbox_size', equals: [600, 200, 100] },
+    ]
+    // Act
+    const accepted = validateDesignCandidate(compiled.document!, { acceptance, idMap: compiled.idMap })
+    const rejected = validateDesignCandidate(compiled.document!, { acceptance: [{ check: 'assembly_bbox_size', equals: [1, 1, 1] }], idMap: compiled.idMap })
+    // Assert
+    expect(accepted.ok, JSON.stringify(accepted.checks)).toBe(true)
+    expect(accepted.checks.find(check => check.check === 'assembly_bbox_size')?.actual).toEqual([600, 200, 100])
+    expect(rejected.ok).toBe(false)
+    expect(rejected.checks[0]?.details).toMatchObject({ min: [-290, -80, -20], max: [310, 120, 80] })
+    expect(rejected.checks[0]?.details?.parts).toHaveLength(1)
+    expect(rejected.checks[0]?.details?.parts[0]).toMatchObject({ ref: 'body', min: [-290, -80, -20], max: [310, 120, 80] })
+  })
+
   it('AAA: 桨盘干涉使用真实世界位置和半径，失败可定位', () => {
     // Arrange
     const valid = compileDesignTreeGen(candidate(true), { seed: 'clearance', appVersion: 'test' })

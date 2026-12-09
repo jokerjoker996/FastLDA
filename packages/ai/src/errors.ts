@@ -19,6 +19,8 @@ export const AI_ERROR_CODES = [
   'AI_E_CAPABILITY_MISSING',
   'AI_E_CANCELLED',
   'AI_E_BAD_RESPONSE',
+  'AI_E_OUTPUT_TRUNCATED',
+  'AI_E_CONTEXT_OVERFLOW',
   'AI_E_PLAN_INVALID',
   'AI_E_VALIDATION_FAILED',
   'AI_E_SECRET_UNAVAILABLE',
@@ -275,6 +277,10 @@ export function transportErrorHint(code: string): string {
       return '服务能力不足，已降级';
     case 'AI_E_BAD_RESPONSE':
       return '响应无法解析';
+    case 'AI_E_OUTPUT_TRUNCATED':
+      return '模型输出被截断，未执行';
+    case 'AI_E_CONTEXT_OVERFLOW':
+      return '压缩后仍超上下文，请拆分任务';
     case 'AI_E_CANCELLED':
       return '已取消';
     case 'AI_E_PLAN_INVALID':

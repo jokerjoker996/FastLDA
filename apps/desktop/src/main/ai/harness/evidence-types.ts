@@ -76,6 +76,51 @@ export interface DesignTaskBudget {
   maxDurationMs: number
 }
 
+/** 同一个逻辑节点（含所有 attempt）共享的自动修复上限。 */
+export interface DesignTaskAutoRepairPolicy {
+  enabled: boolean
+  maxAttemptsPerNode: number
+  maxRepeatedDiagnostics: number
+  maxNoProgress: number
+  /** 用户追加的保持项；宿主始终再附加非目标修改与已通过验收保护。 */
+  preserve: string[]
+}
+
+/** 自动修复上下文随 attempt 持久化，恢复后仍可诊断无进展。 */
+export interface DesignTaskRepairContext {
+  failedNodeId: string
+  diagnostic: string
+  revision: number
+  preserve: string[]
+}
+
+export interface DesignTaskExpectation {
+  path: string
+  operator: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains'
+  value: unknown
+}
+
+export type DesignTaskInvocation =
+  | {
+    type: 'model'
+    prompt: string
+    enabledTools?: string[]
+    includeDesign?: boolean
+    providerId?: string
+    reasoningEffort?: EvidenceEffort
+    /** 仅由执行器在失败节点之后生成，不允许模型自行声明验收通过。 */
+    repairContext?: DesignTaskRepairContext
+  }
+  | {
+    type: 'tool' | 'gate'
+    toolName: string
+    args: Record<string, unknown>
+    expect?: DesignTaskExpectation[]
+    /** geometry.measure gate 专用：每个部件必须为闭合、非退化且可求体积的真实几何。 */
+    requireSolid?: boolean
+  }
+  | { type: 'approval'; summary: string }
+
 export interface DesignTaskNode {
   id: string
   kind: DesignTaskKind
@@ -86,6 +131,8 @@ export interface DesignTaskNode {
   baseRevision: number
   idempotencyKey: string
   budget: DesignTaskBudget
+  /** 旧证据图可以没有该字段；长程执行器需要它才能安全恢复执行。 */
+  task?: DesignTaskInvocation
   status: DesignTaskStatus
   execution?: EvidenceExecution
   error: string | null
@@ -104,6 +151,13 @@ export interface DesignTaskNodeInput {
   /** 缺省由 graphVersion + nodeId + canonicalInputHash 计算。 */
   idempotencyKey?: string
   budget: DesignTaskBudget
+  task?: DesignTaskInvocation
+}
+
+export interface DesignTaskUsage {
+  modelCalls: number
+  toolCalls: number
+  elapsedMs: number
 }
 
 export interface DesignRunGraph {
@@ -113,12 +167,16 @@ export interface DesignRunGraph {
   sessionId: string
   revision: number
   nodes: DesignTaskNode[]
+  /** 新长程图有总预算与累计用量；旧证据图读取时使用零用量。 */
+  budget?: DesignTaskBudget
+  usage?: DesignTaskUsage
+  autoRepair?: DesignTaskAutoRepairPolicy
   createdAtMs: number
   updatedAtMs: number
 }
 
 export interface DesignRunGraphStore {
-  create(input: { id?: string; sessionId: string; nodes: DesignTaskNodeInput[] }): Promise<DesignRunGraph>
+  create(input: { id?: string; sessionId: string; budget?: DesignTaskBudget; autoRepair?: DesignTaskAutoRepairPolicy; nodes: DesignTaskNodeInput[] }): Promise<DesignRunGraph>
   get(id: string): Promise<DesignRunGraph | null>
   list(sessionId: string): Promise<DesignRunGraph[]>
   start(graphId: string, nodeId: string): Promise<DesignTaskNode>
@@ -130,5 +188,7 @@ export interface DesignRunGraphStore {
   /** 目标与传递依赖后代标 stale；无关节点不变。 */
   invalidate(graphId: string, nodeId: string): Promise<DesignRunGraph>
   /** 创建新的 attempt，旧 attempt 及其后代标 stale；不自动执行新节点。 */
-  revise(graphId: string, nodeId: string, inputRefs: readonly string[]): Promise<DesignTaskNode>
+  revise(graphId: string, nodeId: string, inputRefs: readonly string[], task?: DesignTaskInvocation): Promise<DesignTaskNode>
+  /** 在实际消耗前记录预算，重启后不能把已用额度重置为零。 */
+  recordUsage(graphId: string, delta: Partial<DesignTaskUsage>): Promise<DesignTaskUsage>
 }

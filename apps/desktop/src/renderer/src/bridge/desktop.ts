@@ -12,7 +12,7 @@ import type { FastLdaApi, IpcEnvelope } from '../../../preload/api'
 // 泛型一律标**域返回类型**（`IoResult<T>`），不标内层数据：标内层等于向编译器保证"value 不是容器"，
 // 于是把领域层的 `{ok:false,error}` 藏起来 → 运行期变成"假成功"（tsc 不会救）。
 import type { ExportBinaryResponse, IoResult, PreparedExport, SaveProjectRequest } from '@fastlda/io'
-import type { AiAgentState, AiCapabilities, AiConsultRecord, AiEvidenceSnapshot, AiMemoryRecord, AiMemorySettings, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
+import type { AiAgentState, AiCapabilities, AiConsultRecord, AiEvidenceSnapshot, AiMemoryRecord, AiMemorySettings, AiPlanCard, AiTerminalOutput, AiTerminalSession, AiCheckpointDetail, AiCheckpointSummary, AiPort, AiRunEvent, AiSessionData, AiSessionSummary, AiUsageHistory, McpServerState, DesktopPort, DocumentLike, FileDialogResult } from '@fastlda/ui'
 import { prepareGlbExport, prepareStlExport } from './exchange'
 import { analyzeAttachments, type IncomingAttachmentLike } from './attachments'
 import type { CoreBackend } from './core'
@@ -338,7 +338,7 @@ function previewFromValue(value: unknown, fallbackRevision: number): { id: strin
   const previewId = typeof preview['previewId'] === 'string' ? preview['previewId'] : typeof preview['id'] === 'string' ? (preview['id'] as string) : ''
   return {
     id: previewId,
-    baseRevision: typeof preview['baseRevision'] === 'number' ? preview['baseRevision'] : fallbackRevision,
+    baseRevision: typeof preview['baseRevision'] === 'number' ? (preview['baseRevision'] as number) : fallbackRevision,
     commands: normalizedCommands,
     summary: typeof preview['summary'] === 'string' ? preview['summary'] : typeof preview['intent'] === 'string' ? preview['intent'] : '',
     affectedIds: Array.isArray(preview['affectedIds']) ? (preview['affectedIds'] as string[]) : [],
@@ -485,6 +485,13 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       const result = await callBridge(api => api.ai.session({ action: 'save', session }))
       return result.ok
     },
+    async getUsageHistory(query = {}) {
+      const result = await callBridge(api => api.ai.session({ action: 'usageHistory', ...query }))
+      if (!result.ok) throw new Error(result.message)
+      const history = asRecord(asRecord(result.value)?.history)
+      if (!history || !Array.isArray(history.entries) || !asRecord(history.coverage)) throw new Error('历史用量响应格式无效')
+      return history as unknown as AiUsageHistory
+    },
     async listSessions() {
       const result = await callBridge(api => api.ai.session({ action: 'list' }))
       const sessions = asRecord(result.ok ? result.value : null)?.sessions
@@ -589,7 +596,7 @@ export function createAiPort(backend?: CoreBackend): AiPort {
       const terminal = asRecord(result.ok ? result.value : null)?.terminal
       return terminal ? terminal as AiTerminalSession : null
     },
-    async readTerminal(id, offset) {
+    async readTerminal(id, offset = 0) {
       const result = await callBridge(api => api.ai.terminal({ action: 'read', id, offset }))
       return result.ok ? result.value as AiTerminalOutput : null
     },

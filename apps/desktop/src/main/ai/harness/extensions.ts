@@ -184,19 +184,23 @@ export async function createExtensionStore(appDataDir: string, preferredWorkspac
   const pluginsRoot = join(root, 'plugins')
   const settingsFile = join(root, 'extensions.json')
   await Promise.all([mkdir(skillsRoot, { recursive: true }), mkdir(pluginsRoot, { recursive: true })])
-  const fallbackWorkspace = preferredWorkspace && isAbsolute(preferredWorkspace)
-    ? resolve(preferredWorkspace)
-    : join(root, 'workspace')
+  const directoryExists = async (path: string): Promise<boolean> => stat(path).then(info => info.isDirectory()).catch(() => false)
+  const defaultWorkspace = join(root, 'workspace')
+  const preferred = preferredWorkspace && isAbsolute(preferredWorkspace) ? resolve(preferredWorkspace) : undefined
+  const fallbackWorkspace = preferred ?? defaultWorkspace
   let settings: ExtensionSettings = {
     schema: 'fastlda.copilot.extensions/v1', workspaceRoot: fallbackWorkspace,
     disabledSkills: [], disabledPlugins: [], disabledTools: [],
   }
+  let recoveredWorkspace = false
   try {
     const saved = record(JSON.parse(await readFile(settingsFile, 'utf8')))
     if (saved) {
+      const savedRoot = typeof saved.workspaceRoot === 'string' && isAbsolute(saved.workspaceRoot) ? resolve(saved.workspaceRoot) : ''
+      if (savedRoot && !await directoryExists(savedRoot)) recoveredWorkspace = true
       settings = {
         schema: 'fastlda.copilot.extensions/v1',
-        workspaceRoot: typeof saved.workspaceRoot === 'string' && isAbsolute(saved.workspaceRoot) ? resolve(saved.workspaceRoot) : fallbackWorkspace,
+        workspaceRoot: savedRoot && await directoryExists(savedRoot) ? savedRoot : fallbackWorkspace,
         disabledSkills: Array.isArray(saved.disabledSkills) ? saved.disabledSkills.filter((x): x is string => typeof x === 'string') : [],
         disabledPlugins: Array.isArray(saved.disabledPlugins) ? saved.disabledPlugins.filter((x): x is string => typeof x === 'string') : [],
         disabledTools: Array.isArray(saved.disabledTools) ? saved.disabledTools.filter((x): x is string => typeof x === 'string') : [],
@@ -205,7 +209,9 @@ export async function createExtensionStore(appDataDir: string, preferredWorkspac
   } catch {
     // 损坏配置不阻塞应用；下一次显式修改会重建。
   }
+  // 失效的历史目录不自动重建；只创建可信的默认目录或用户明确选择的新目录。
   await mkdir(settings.workspaceRoot, { recursive: true })
+  if (recoveredWorkspace) await persist()
 
   async function persist(): Promise<void> {
     const temp = `${settingsFile}.${Date.now()}.tmp`

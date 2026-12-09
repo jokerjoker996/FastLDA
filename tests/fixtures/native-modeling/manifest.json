@@ -1,0 +1,541 @@
+{
+  "schema": "fastlda.native-modeling-fixtures/v1",
+  "version": 1,
+  "description": "FastLDA 无窗口原生建模首批基线；所有命令直接走 core，不经过 AI、Electron 或 React。",
+  "initialDesigns": {
+    "empty": "initial/empty.json",
+    "layout": "initial/layout.json"
+  },
+  "tasks": [
+    {
+      "id": "A01",
+      "group": "A",
+      "title": "空文档创建参数化机身",
+      "kind": "create",
+      "initial": "empty",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.create",
+          "payload": {
+            "type": "body", "parentId": null, "clientId": "body", "name": "新机身",
+            "frame": { "position": [0, 0, 40] },
+            "params": { "length": 220, "width": 90, "height": 60 },
+            "geometry": { "templateId": "std.body.capsule", "generatorVersion": "1" }
+          }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "equals": 1 },
+        { "check": "param_equals", "ref": "$created:body", "param": "length", "equals": 220 },
+        { "check": "position_equals", "ref": "$created:body", "equals": [0, 0, 40] }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:body" },
+        { "check": "revision_delta", "equals": 1 }
+      ]
+    },
+    {
+      "id": "A02",
+      "group": "A",
+      "title": "空文档创建两点机臂",
+      "kind": "create",
+      "initial": "empty",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.create",
+          "payload": {
+            "type": "arm", "parentId": null, "clientId": "arm", "name": "新机臂",
+            "frame": { "position": [0, 0, 0] },
+            "params": { "root": [0, 0, 0], "tip": [360, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+            "geometry": { "templateId": "std.arm.tube", "generatorVersion": "1" }
+          }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "arm", "equals": 1 },
+        { "check": "param_equals", "ref": "$created:arm", "param": "diameter", "equals": 16 }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:arm" },
+        { "check": "revision_delta", "equals": 1 }
+      ]
+    },
+    {
+      "id": "A03",
+      "group": "A",
+      "title": "空文档创建真实桨叶旋翼",
+      "kind": "create",
+      "initial": "empty",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.create",
+          "payload": {
+            "type": "rot", "parentId": null, "clientId": "rotor", "name": "新旋翼",
+            "frame": { "position": [0, 0, 0] },
+            "params": { "diameter": 320, "bladeCount": 2, "spinDir": "ccw", "display": "blades" },
+            "geometry": { "templateId": "std.rotor.paddle", "generatorVersion": "1" }
+          }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "rot", "equals": 1 },
+        { "check": "param_equals", "ref": "$created:rotor", "param": "diameter", "equals": 320 }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:rotor" },
+        { "check": "revision_delta", "equals": 1 }
+      ]
+    },
+    {
+      "id": "A04",
+      "group": "A",
+      "title": "空文档单事务创建机身机臂旋翼层级",
+      "kind": "create",
+      "initial": "empty",
+      "steps": [{
+        "op": "commands",
+        "commands": [
+          {
+            "type": "component.create",
+            "payload": {
+              "type": "body", "parentId": null, "clientId": "body", "name": "机身",
+              "frame": { "position": [0, 0, 40] },
+              "params": { "length": 220, "width": 90, "height": 60 },
+              "geometry": { "templateId": "std.body.capsule", "generatorVersion": "1" }
+            }
+          },
+          {
+            "type": "component.create",
+            "payload": {
+              "type": "arm", "parentId": null, "parentClientId": "body", "clientId": "arm", "name": "机臂",
+              "frame": { "position": [180, 0, 0] },
+              "params": { "root": [0, 0, 0], "tip": [360, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+              "geometry": { "templateId": "std.arm.tube", "generatorVersion": "1" }
+            }
+          },
+          {
+            "type": "component.create",
+            "payload": {
+              "type": "rot", "parentId": null, "parentClientId": "arm", "clientId": "rotor", "name": "旋翼",
+              "frame": { "position": [180, 0, 14] },
+              "params": { "diameter": 320, "bladeCount": 2, "spinDir": "ccw", "display": "blades" },
+              "geometry": { "templateId": "std.rotor.paddle", "generatorVersion": "1" }
+            }
+          }
+        ]
+      }],
+      "acceptance": [
+        { "check": "component_count", "equals": 3 },
+        { "check": "position_equals", "ref": "$created:rotor", "equals": [360, 0, 54] },
+        { "check": "param_equals", "ref": "$created:rotor", "param": "bladeCount", "equals": 2 }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:body" },
+        { "check": "created_exists", "ref": "$created:arm" },
+        { "check": "created_exists", "ref": "$created:rotor" },
+        { "check": "revision_delta", "equals": 1 }
+      ]
+    },
+
+    {
+      "id": "B01",
+      "group": "B",
+      "title": "单旋翼桨径参数扰动且非目标保持",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 280 }
+        }]
+      }],
+      "acceptance": [
+        { "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "diameter", "equals": 280 },
+        { "check": "param_equals", "ref": "rot_00000000000000000000000002", "param": "diameter", "equals": 320 }
+      ],
+      "nativeChecks": [{
+        "check": "unchanged_components",
+        "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"]
+      }]
+    },
+    {
+      "id": "B02",
+      "group": "B",
+      "title": "单机臂截面扰动且其他部件保持",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "arm_00000000000000000000000001", "param": "diameter", "value": 20 }
+        }]
+      }],
+      "acceptance": [
+        { "check": "param_equals", "ref": "arm_00000000000000000000000001", "param": "diameter", "equals": 20 },
+        { "check": "param_equals", "ref": "arm_00000000000000000000000002", "param": "diameter", "equals": 16 }
+      ],
+      "nativeChecks": [{
+        "check": "unchanged_components",
+        "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"]
+      }]
+    },
+    {
+      "id": "B03",
+      "group": "B",
+      "title": "单旋翼局部高度编辑且非目标保持",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_frame",
+          "payload": { "componentId": "rot_00000000000000000000000001", "frame": { "position": [180, 0, 24] } }
+        }]
+      }],
+      "acceptance": [
+        { "check": "position_equals", "ref": "rot_00000000000000000000000001", "equals": [360, 0, 64] },
+        { "check": "position_equals", "ref": "rot_00000000000000000000000002", "equals": [0, 0, 54] }
+      ],
+      "nativeChecks": [{
+        "check": "unchanged_components",
+        "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"]
+      }]
+    },
+    {
+      "id": "B04",
+      "group": "B",
+      "title": "纯序列化重开后的二次参数编辑",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [
+        {
+          "op": "commands",
+          "name": "第一次编辑桨径",
+          "commands": [{
+            "type": "component.set_param",
+            "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 300 }
+          }]
+        },
+        { "op": "reopen", "name": "内存序列化并经核心加载器重开" },
+        {
+          "op": "commands",
+          "name": "第二次编辑桨叶数",
+          "commands": [{
+            "type": "component.set_param",
+            "payload": { "componentId": "rot_00000000000000000000000001", "param": "bladeCount", "value": 3 }
+          }]
+        }
+      ],
+      "acceptance": [
+        { "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "diameter", "equals": 300 },
+        { "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "bladeCount", "equals": 3 }
+      ],
+      "nativeChecks": [
+        { "check": "unchanged_components", "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"] },
+        { "check": "revision_delta", "equals": 2 }
+      ]
+    },
+
+    {
+      "id": "C01",
+      "group": "C",
+      "title": "核心 component.mirror 创建对称旋翼",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.mirror",
+          "payload": { "componentId": "rot_00000000000000000000000001", "plane": "yz", "origin": [0, 0, 0], "linkPolicy": "independent" }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "rot", "equals": 3 },
+        { "check": "symmetry", "ref": "rot_00000000000000000000000001", "otherRef": "$created:rot_00000000000000000000000001:copy", "plane": "yz" },
+        { "check": "param_equals", "ref": "$created:rot_00000000000000000000000001:copy", "param": "spinDir", "equals": "cw" }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:rot_00000000000000000000000001:copy" },
+        { "check": "relation_count", "kind": "mirror", "equals": 1 },
+        { "check": "unchanged_components", "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"] }
+      ]
+    },
+    {
+      "id": "C02",
+      "group": "C",
+      "title": "核心 component.array 创建四成员机臂阵列",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.array",
+          "payload": { "componentId": "arm_00000000000000000000000001", "count": 4, "axis": "z", "center": [0, 0, 40], "radiusMm": 400, "startAngleDeg": 0, "rotateMembers": true, "linkPolicy": "independent" }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "arm", "equals": 5 },
+        { "check": "component_count", "type": "rot", "equals": 5 },
+        { "check": "component_count", "equals": 11 }
+      ],
+      "nativeChecks": [
+        { "check": "relation_count", "kind": "array", "equals": 1 },
+        { "check": "unchanged_components", "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"] }
+      ]
+    },
+    {
+      "id": "C03",
+      "group": "C",
+      "title": "核心 component.coaxial 创建交替旋向共轴旋翼",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.coaxial",
+          "payload": { "componentId": "rot_00000000000000000000000001", "spacingMm": 120, "alternateSpin": true, "linkPolicy": "independent" }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "rot", "equals": 3 },
+        { "check": "position_equals", "ref": "$created:rot_00000000000000000000000001:copy", "equals": [360, 0, 174] },
+        { "check": "param_equals", "ref": "$created:rot_00000000000000000000000001:copy", "param": "spinDir", "equals": "cw" }
+      ],
+      "nativeChecks": [
+        { "check": "created_exists", "ref": "$created:rot_00000000000000000000000001:copy" },
+        { "check": "relation_count", "kind": "coaxial", "equals": 1 },
+        { "check": "unchanged_components", "refs": ["body_00000000000000000000000001", "arm_00000000000000000000000002", "rot_00000000000000000000000002"] }
+      ]
+    },
+    {
+      "id": "C04",
+      "group": "C",
+      "title": "核心 relation.upsert 建立线性机臂布局",
+      "kind": "edit",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "relation.upsert",
+          "payload": {
+            "kind": "array",
+            "memberIds": ["arm_00000000000000000000000001", "arm_00000000000000000000000002"],
+            "rule": { "layoutMode": "linear", "count": 2, "direction": [0, 1, 0], "spacingMm": 500 },
+            "linkPolicy": "independent"
+          }
+        }]
+      }],
+      "acceptance": [
+        { "check": "component_count", "type": "arm", "equals": 2 },
+        { "check": "component_count", "type": "rot", "equals": 2 }
+      ],
+      "nativeChecks": [{ "check": "relation_count", "kind": "array", "equals": 1 }]
+    },
+
+    {
+      "id": "D01",
+      "group": "D",
+      "title": "拒绝非正桨径并保持原文档",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 0 }
+        }]
+      }],
+      "expectedError": { "code": "E_INVALID_PARAM" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "D02",
+      "group": "D",
+      "title": "拒绝越界桨叶数并保持原文档",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "rot_00000000000000000000000001", "param": "bladeCount", "value": 9 }
+        }]
+      }],
+      "expectedError": { "code": "E_INVALID_PARAM" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "D03",
+      "group": "D",
+      "title": "拒绝把机身重挂到自身后代形成环",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.reparent",
+          "payload": {
+            "componentId": "body_00000000000000000000000001",
+            "newParentId": "rot_00000000000000000000000001",
+            "keepWorldTransform": true
+          }
+        }]
+      }],
+      "expectedError": { "code": "E_CYCLE" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "D04",
+      "group": "D",
+      "title": "拒绝零间距共轴约束",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.coaxial",
+          "payload": { "componentId": "rot_00000000000000000000000001", "spacingMm": 0, "alternateSpin": true, "linkPolicy": "independent" }
+        }]
+      }],
+      "expectedError": { "code": "E_INVALID_PARAM" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+
+    {
+      "id": "E01",
+      "group": "E",
+      "title": "同值参数提交为真实 no-op",
+      "kind": "noop",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 320 }
+        }]
+      }],
+      "acceptance": [{ "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "diameter", "equals": 320 }],
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "E02",
+      "group": "E",
+      "title": "同值位置提交为真实 no-op",
+      "kind": "noop",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{
+          "type": "component.set_frame",
+          "payload": { "componentId": "rot_00000000000000000000000001", "frame": { "position": [180, 0, 14] } }
+        }]
+      }],
+      "acceptance": [{ "check": "position_equals", "ref": "rot_00000000000000000000000001", "equals": [360, 0, 54] }],
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "E03",
+      "group": "E",
+      "title": "参数编辑一次撤销恢复内容且 revision 单调",
+      "kind": "undo",
+      "initial": "layout",
+      "steps": [
+        {
+          "op": "commands",
+          "commands": [{
+            "type": "component.set_param",
+            "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 360 }
+          }]
+        },
+        { "op": "undo" }
+      ],
+      "acceptance": [{ "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "diameter", "equals": 320 }],
+      "nativeChecks": [{ "check": "revision_delta", "equals": 2 }]
+    },
+    {
+      "id": "E04",
+      "group": "E",
+      "title": "连续两次编辑仅撤销第二次",
+      "kind": "undo",
+      "initial": "layout",
+      "steps": [
+        {
+          "op": "commands",
+          "name": "第一次编辑桨径",
+          "commands": [{
+            "type": "component.set_param",
+            "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 360 }
+          }]
+        },
+        {
+          "op": "commands",
+          "name": "第二次编辑桨叶数",
+          "commands": [{
+            "type": "component.set_param",
+            "payload": { "componentId": "rot_00000000000000000000000001", "param": "bladeCount", "value": 4 }
+          }]
+        },
+        { "op": "undo", "name": "只撤销桨叶数编辑" }
+      ],
+      "acceptance": [
+        { "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "diameter", "equals": 360 },
+        { "check": "param_equals", "ref": "rot_00000000000000000000000001", "param": "bladeCount", "equals": 2 }
+      ],
+      "nativeChecks": [{ "check": "revision_delta", "equals": 3 }]
+    },
+
+    {
+      "id": "F01",
+      "group": "F",
+      "title": "过期 baseRevision 被版本守卫拒绝",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "baseRevision": 0,
+        "commands": [{
+          "type": "component.set_param",
+          "payload": { "componentId": "rot_00000000000000000000000001", "param": "diameter", "value": 340 }
+        }]
+      }],
+      "expectedError": { "code": "E_REVISION_CONFLICT" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "F02",
+      "group": "F",
+      "title": "未知核心命令明确拒绝",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{
+        "op": "commands",
+        "commands": [{ "type": "component.not_registered", "payload": { "componentId": "rot_00000000000000000000000001" } }]
+      }],
+      "expectedError": { "code": "E_UNKNOWN_COMMAND" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "F03",
+      "group": "F",
+      "title": "空命令批次按协议错误拒绝",
+      "kind": "expectedError",
+      "initial": "layout",
+      "steps": [{ "op": "commands", "commands": [] }],
+      "expectedError": { "code": "E_SCHEMA" },
+      "nativeChecks": [{ "check": "revision_delta", "equals": 0 }, { "check": "history_length", "equals": 0 }]
+    },
+    {
+      "id": "F04",
+      "group": "F",
+      "title": "进程崩溃后的恢复",
+      "kind": "skip",
+      "initial": "layout",
+      "skipReason": "当前 runner 是纯函数/内存无窗口基线，不启动、杀死或恢复进程，也不读写真实会话恢复文件；因此不能声称进程恢复通过。"
+    }
+  ]
+}

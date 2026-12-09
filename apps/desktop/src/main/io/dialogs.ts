@@ -6,7 +6,7 @@
  */
 
 import { BrowserWindow, app, dialog } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { withDefaultSaveDirectory } from './save-path'
 
@@ -34,8 +34,8 @@ function saveDialogDefaultPath(defaultPath: string | undefined): string | undefi
   if (preferred) {
     try {
       const directory = resolve(preferred)
-      mkdirSync(directory, { recursive: true })
-      return withDefaultSaveDirectory(defaultPath, directory)
+      // 已失效的历史路径不再自动重建，避免测试目录被误当成正式工作区。
+      if (statSync(directory).isDirectory()) return withDefaultSaveDirectory(defaultPath, directory)
     } catch {
       // 指定目录不可用时继续尝试系统文档目录。
     }

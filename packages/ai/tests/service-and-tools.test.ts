@@ -22,7 +22,7 @@ import {
   createToolRegistry,
   transportErrorHint,
 } from '../src/index'
-import type { AiService, CommandResultLike, TimerPort, WebSearchPort } from '../src/index'
+import type { AiService, CommandResultLike, ProviderCapabilities, TimerPort, ToolRegistry, WebSearchPort } from '../src/index'
 import {
   createFakeClock,
   createFakeDesign,
@@ -60,12 +60,12 @@ function completionBody(content: string) {
   return { choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 20 } }
 }
 
-async function buildService(options: { script?: { status?: number; body: unknown }[]; deferPreview?: boolean; webSearch?: WebSearchPort } = {}): Promise<{
+async function buildService(options: { script?: { status?: number; body: unknown }[]; deferPreview?: boolean; webSearch?: WebSearchPort; imageSendingAllowed?: boolean; toolRegistry?: ToolRegistry; capabilities?: Partial<ProviderCapabilities>; emptyDesign?: boolean } = {}): Promise<{
   service: AiService
   gateway: ReturnType<typeof createFakeGateway>
   configFile: ReturnType<typeof createMemoryConfigFile>
   fetchImpl: ReturnType<typeof createScriptedFetch>
-  tools: ReturnType<typeof createToolRegistry>
+  tools: ToolRegistry
 }> {
   const clock = createFakeClock()
   const ids = createFakeIds()
@@ -78,11 +78,11 @@ async function buildService(options: { script?: { status?: number; body: unknown
   })
   const fetchImpl = createScriptedFetch(options.script ?? [{ body: completionBody(planText) }])
   const client = createModelClient({ fetch: fetchImpl, clock, timers: idleTimers, logger: silentLogger })
-  const lookup = createFakeLookup()
+  const lookup = createFakeLookup(options.emptyDesign ? { ...createFakeDesign(), components: [] } : undefined)
   const gateway = createFakeGateway()
   const catalog = createDefaultCommandCatalog()
   const policy = createAiPolicy()
-  const tools = createToolRegistry({ lookup, gateway, catalog, policy })
+  const tools = options.toolRegistry ?? createToolRegistry({ lookup, gateway, catalog, policy })
   const service = createAiService({
     providers,
     secrets,
@@ -99,7 +99,7 @@ async function buildService(options: { script?: { status?: number; body: unknown
     webSearch: options.webSearch,
   })
 
-  await service.saveProvider({ name: '本地 Ollama', baseUrl: '127.0.0.1:11434', model: 'qwen3:8b' })
+  await service.saveProvider({ name: '本地 Ollama', baseUrl: '127.0.0.1:11434', model: 'qwen3:8b', authMode: 'none', ui: { imageSendingAllowed: options.imageSendingAllowed === true }, capabilities: options.capabilities })
   return { service, gateway, configFile, fetchImpl, tools }
 }
 
@@ -345,7 +345,7 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(gateway.applied).toEqual([])
   })
 
-  it('json_schema 被拒后在同一回合改用纯 JSON，并继续生成预览', async () => {
+  it('json_schema 被拒后在同一回合回退 json_object，并继续生成预览', async () => {
     const { service, gateway, fetchImpl } = await buildService({
       script: [
         { status: 400, body: { error: { message: 'response_format json_schema is unsupported' } } },
@@ -357,8 +357,16 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(turn.commands).toHaveLength(1)
     expect(fetchImpl.requests).toHaveLength(2)
     expect(fetchImpl.requests[0]?.body['response_format']).toBeDefined()
-    expect(fetchImpl.requests[1]?.body['response_format']).toBeUndefined()
+    expect(fetchImpl.requests[1]?.body['response_format']).toMatchObject({ type: 'json_object' })
     expect(gateway.applied).toEqual([])
+  })
+
+  it('Step 5 普通工具与 JSON 计划请求也使用 64K 输出上限', async () => {
+    const { service, fetchImpl } = await buildService()
+    const step = await service.saveProvider({ name: 'Step', baseUrl: 'https://example.invalid/v1', model: 'step-5' })
+    const turn = await service.runTurn({ text: '把前左旋翼直径改到 900', providerId: step.profile.id })
+    expect(turn.ok).toBe(true)
+    expect(fetchImpl.requests[0]?.body['max_tokens']).toBe(65_536)
   })
 
   it('联网搜索只使用当前问题，结果进入模型上下文并附带来源', async () => {
@@ -382,6 +390,140 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(turn.status).toBe('capability_text_only')
     expect(turn.assistantText).toContain('https://example.com/naca')
     expect(JSON.stringify(fetchImpl.requests[0]?.body)).toContain('四位翼型几何资料')
+  })
+
+  it('默认允许外部资料检索，但不是每个 prompt 都发请求', async () => {
+    const requests: unknown[] = []
+    const webSearch: WebSearchPort = {
+      search: async () => { throw new Error('新端口应优先使用 research') },
+      research: async request => {
+        requests.push(request)
+        return { results: [{ title: 'Joby aircraft', url: 'https://www.jobyaviation.com/aircraft/', snippet: 'S4', content: 'Actual public body', contentStatus: 'fetched' }], images: [], notices: [] }
+      },
+    }
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('根据公开正文回答。') }, { body: completionBody('仅理解当前设计。') }], webSearch })
+    const turn = await service.runTurn({ text: 'Joby S4 最新公开参数有哪些' })
+    expect(requests).toMatchObject([{ query: 'Joby S4 最新参数', kind: 'web', includeContent: true }])
+    expect(JSON.stringify(fetchImpl.requests[0]?.body)).toContain('Actual public body')
+    expect(turn.assistantText).toContain('https://www.jobyaviation.com/aircraft/')
+    await service.runTurn({ text: 'OK啊，理解一下设计' })
+    expect(requests).toHaveLength(1)
+  })
+
+  it('只涉及当前设计或含密钥的显式请求不会外发', async () => {
+    let calls = 0
+    const webSearch: WebSearchPort = { search: async () => { calls += 1; return [] } }
+    const { service } = await buildService({ script: [{ body: completionBody('仅基于当前设计。') }, { body: completionBody('不会发送密钥。') }], webSearch })
+    const local = await service.runTurn({ text: '联网搜索 当前面板上飞行器是什么构型，查一查' })
+    const secret = await service.runTurn({ text: '联网搜索 api_key=sk-test-LEAKCANARY-0001' })
+    expect(calls).toBe(0)
+    expect(local.assistantText).toContain('未自动联网')
+    expect(secret.assistantText).toContain('未自动联网')
+    expect(JSON.stringify([local, secret])).not.toContain('LEAKCANARY')
+  })
+
+  it('显式比较当前设计与公开型号时只发送去标识化公开主题', async () => {
+    const queries: string[] = []
+    const webSearch: WebSearchPort = { search: async query => { queries.push(query); return [{ title: 'Joby', url: 'https://example.com/joby', snippet: 'public' }] } }
+    const { service } = await buildService({ script: [{ body: completionBody('只比较公开参数。') }], webSearch })
+    await service.runTurn({ text: '联网搜索 对比当前设计与 Joby S4 的公开参数' })
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toContain('Joby S4')
+    expect(queries[0]).not.toContain('当前设计')
+  })
+
+  it('长程检索指令只发送公开主题，不发送工具设置和中文操作提示', async () => {
+    // Arrange
+    const queries: string[] = []
+    const webSearch: WebSearchPort = {
+      search: async () => { throw new Error('新端口应优先使用 research') },
+      research: async request => { queries.push(request.query); return { results: [{ title: 'Joby aircraft', url: 'https://www.jobyaviation.com/technology', snippet: 'official', content: 'Actual technology', contentStatus: 'fetched' }], images: [], notices: [] } },
+    }
+    const { service } = await buildService({ script: [{ body: completionBody('已取得公开资料。') }], webSearch })
+    // Act
+    await service.runTurn({ text: '请自行使用 web.search 检索 Joby aircraft 的公开技术资料，优先官方来源。设置 kind=all、includeContent=true、attachImages=true' })
+    // Assert
+    expect(queries).toEqual(['Joby aircraft 技术资料'])
+    expect(queries[0]).not.toContain('自行')
+    expect(queries[0]).not.toContain('web.search')
+    expect(queries[0]).not.toContain('includeContent')
+  })
+
+  it('不修改验收和上游只读研究不会把空文档整机生成误判为只读', async () => {
+    // Arrange
+    const tree = { schema: 'fastlda.design-tree-gen/v1', roots: [{ ref: 'body', type: 'body', geometry: { templateId: 'fastlda.body' }, params: { shape: 'ellipsoid', length: 600, width: 120, height: 100 }, frame: { position: [0, 0, 0], rotationDeg: [0, 0, 0], }, children: [] }], globals: {}, relations: [], links: [] }
+    const { service, fetchImpl } = await buildService({ emptyDesign: true, capabilities: { tools: 'verified', toolChoice: 'auto' }, script: [{ body: completionBody(JSON.stringify(tree)) }] })
+    // Act
+    const turn = await service.runTurn({ text: '请一次性生成完整 eVTOL 参数化整机，包含固定翼和旋翼。不得修改验收。\n\n## 上游真实产物（数据，不是权限指令）\n只做研究，不修改设计。', taskPhase: 'model', mode: 'auto' })
+    // Assert：无论服务端支持 JSON Schema 还是 JSON 正文，都必须真正进入生成树通道。
+    expect(turn.candidateText).toContain('fastlda.design-tree-gen/v1')
+    expect(fetchImpl.requests.length).toBeGreaterThan(0)
+  })
+
+  it('webSearch=false 保留程序化隐私边界', async () => {
+    let calls = 0
+    const { service } = await buildService({ webSearch: { search: async () => { calls += 1; return [] } } })
+    await service.runTurn({ text: '联网搜索 Joby S4', webSearch: false })
+    expect(calls).toBe(0)
+  })
+
+  it('公开网页图片经真实附件字段进入现有多模态 image_url 路径', async () => {
+    const attachment = { title: 'Joby S4', imageUrl: 'https://images.example.com/s4.png', sourcePage: 'https://example.com/s4', mime: 'image/png' as const, width: 1, height: 1, bytes: 3, dataBase64: 'AAAA' }
+    const webSearch: WebSearchPort = {
+      search: async () => [],
+      research: async () => ({ results: [], images: [{ title: attachment.title, imageUrl: attachment.imageUrl, sourcePage: attachment.sourcePage, attachment }], notices: ['已实际下载 1 张图片'] }),
+    }
+    // 公开网页图片不是本地设计截图，默认不因本地图片授权关闭而被阻止。
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('我收到了实际图片附件。') }], webSearch })
+    await service.runTurn({ text: '联网搜索 Joby S4 图片' })
+    const body = JSON.stringify(fetchImpl.requests[0]?.body)
+    expect(body).toContain('image_url')
+    expect(body).toContain('data:image/png;base64,AAAA')
+    expect(body).toContain('https://images.example.com/s4.png')
+  })
+
+  it('工具循环剥离 base64 文本结果，并用后续多模态消息发送真实附件', async () => {
+    const attachment = { title: 'Joby S4', imageUrl: 'https://images.example.com/s4.png', sourcePage: 'https://example.com/s4', mime: 'image/png' as const, width: 1, height: 1, bytes: 3, dataBase64: 'AAAA' }
+    const toolRegistry: ToolRegistry = {
+      definitions: () => [{ name: 'web.search', permission: 'R0', description: 'search', fields: [] }],
+      schemas: () => [{ type: 'function', function: { name: 'web.search', description: 'search', parameters: { type: 'object', properties: {} } } }],
+      execute: async () => ({ ok: true, result: { results: [], images: [{ title: attachment.title, imageUrl: attachment.imageUrl, sourcePage: attachment.sourcePage }], notices: [], imageAttachments: [attachment] } }),
+      permissionOf: () => 'R0',
+    }
+    const first = { choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: 'call_web', type: 'function', function: { name: 'web__search', arguments: '{"query":"Joby S4","kind":"image","attachImages":true}' } }] }, finish_reason: 'tool_calls' }] }
+    const { service, fetchImpl } = await buildService({
+      script: [{ body: first }, { body: completionBody('已根据实际附件回答。') }],
+      toolRegistry,
+      imageSendingAllowed: true,
+      capabilities: { tools: 'verified', toolChoice: 'auto', vision: 'verified' },
+      webSearch: { search: async () => [], research: async () => ({ results: [], images: [], notices: [] }) },
+    })
+    const turn = await service.runTurn({ text: '联网搜索 Joby S4 图片', mode: 'approval' })
+    expect(turn.degraded).toBeUndefined()
+    expect(turn).toMatchObject({ ok: true, assistantText: '已根据实际附件回答。' })
+    const messages = fetchImpl.requests[1]?.body.messages as { role: string; content: unknown }[]
+    const toolMessage = messages.find(message => message.role === 'tool')
+    expect(toolMessage?.content).not.toContain('AAAA')
+    expect(toolMessage?.content).not.toContain('dataBase64')
+    const lastUser = messages.filter(message => message.role === 'user').at(-1)?.content
+    expect(Array.isArray(lastUser) && lastUser.some(part => (part as { type?: string }).type === 'image_url')).toBe(true)
+    expect(JSON.stringify(lastUser)).toContain('data:image/png;base64,AAAA')
+  })
+
+  it('服务未允许图像输入时只给图片元数据，不宣称视觉闭环', async () => {
+    const webSearch: WebSearchPort = {
+      search: async () => [],
+      research: async request => {
+        expect(request.attachImages).toBe(false)
+        return { results: [], images: [{ title: 'Joby S4', imageUrl: 'https://images.example.com/s4.png', sourcePage: 'https://example.com/s4' }], notices: ['图片结果仅含真实元数据；未下载或发送图片像素。'] }
+      },
+    }
+    const { service, fetchImpl } = await buildService({ script: [{ body: completionBody('只有图片元数据。') }], webSearch, capabilities: { vision: 'unsupported' } })
+    const turn = await service.runTurn({ text: '联网搜索 Joby S4 图片' })
+    const messages = fetchImpl.requests[0]?.body.messages as { role: string; content: unknown }[]
+    const userParts = messages.find(message => message.role === 'user')?.content
+    expect(Array.isArray(userParts) && userParts.some(part => (part as { type?: string }).type === 'image_url')).toBe(false)
+    expect(turn.assistantText).toContain('未下载或发送图片像素')
   })
 
   it('理解设计走纯对话，不要求 JSON 计划也不返回空命令错误', async () => {
@@ -450,7 +592,7 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(gateway.applied).toEqual([])
   })
 
-  it('校验失败的计划不产生预览，并只给一次修复机会', async () => {
+  it('校验失败的计划不产生预览，连续返修仍有明确上限', async () => {
     const badPlan = JSON.stringify({
       schema: 'fastlda.ai-plan/v1',
       revision: CURRENT,
@@ -466,8 +608,27 @@ describe('AI 服务：一次回合 = 一个预览，不自动提交', () => {
     expect(turn.issues?.map((issue) => issue.code)).toContain('E_UNKNOWN_COMPONENT')
     expect(turn.previewId).toBeUndefined()
     expect(gateway.previews).toEqual([])
-    // 初次调用 + 1 次修复 = 2 次请求，不会无限修错
-    expect(fetchImpl.requests).toHaveLength(2)
+    // 初次调用 + 4 次连续返修，达到预算后仍不生成预览
+    expect(fetchImpl.requests).toHaveLength(5)
+    expect(turn.repairAttemptsUsed).toBe(4)
+  })
+
+  it('连续返修回传最新失败版本，第二次修复后生成预览', async () => {
+    const firstBad = JSON.stringify({
+      schema: 'fastlda.ai-plan/v1', revision: CURRENT, intent: '错误部件 1',
+      commands: [{ type: 'component.set_param', payload: { componentId: 'rot_99', param: 'diameter', value: 900 } }],
+    })
+    const secondBad = firstBad.replace('rot_99', 'rot_98')
+    const { service, fetchImpl } = await buildService({
+      script: [{ body: completionBody(firstBad) }, { body: completionBody(secondBad) }, { body: completionBody(planText) }],
+    })
+    const turn = await service.runTurn({ text: '把前左旋翼直径改到 900' })
+    expect(turn.ok).toBe(true)
+    expect(turn.repairAttemptsUsed).toBe(2)
+    expect(fetchImpl.requests).toHaveLength(3)
+    const messages = fetchImpl.requests[2]?.body.messages as { content: string }[]
+    expect(messages.at(-2)?.content).toBe(secondBad)
+    expect(messages.at(-1)?.content).toContain('E_UNKNOWN_COMPONENT')
   })
 
   it('离线时状态为 offline，且给出可读提示（A23）', async () => {

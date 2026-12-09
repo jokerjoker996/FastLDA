@@ -147,6 +147,27 @@ describe('预览生命周期（AC-05 / AC-06 / AC-07 / AC-08 / AC-31）', () => 
     expect(harness.document().components[rotorId]?.frame.position).not.toEqual([1, 2, 3]);
   });
 
+  it('AAA：接受预览沿用预览签发的部件 ID 和 clientId 映射', () => {
+    // Arrange：递增工厂确保旧实现会在接受时换 ID。
+    let sequence = 0;
+    const harness = createHarness(undefined, { idFactory: prefix => `${prefix}_${++sequence}` });
+    const session = harness.preview([
+      { type: 'component.create', payload: { type: 'body', parentId: null, clientId: 'body', params: { length: 600, width: 120, height: 100 } } },
+      { type: 'component.create', payload: { type: 'arm', parentId: null, clientId: 'arm', params: { diameter: 30, taper: 1 } } },
+    ]);
+    if (!('id' in session)) throw new Error('预览创建失败');
+    const bodyId = Object.values(session.shadowDocument.components).find(component => component.type === 'body')?.id;
+    const armId = Object.values(session.shadowDocument.components).find(component => component.type === 'arm')?.id;
+    // Act
+    const applied = harness.bus.applyPreview(session.id, session.baseRevision);
+    // Assert
+    expect(applied.ok).toBe(true);
+    expect(applied.created).toMatchObject({ body: bodyId, arm: armId });
+    expect(harness.document().components[bodyId!]?.id).toBe(bodyId);
+    expect(harness.document().components[armId!]?.id).toBe(armId);
+    expect(Object.keys(harness.document().components)).toHaveLength(2);
+  });
+
   it('AC-08/AC-31：期间提交过后，旧预览被作废且文档不变', () => {
     const harness = createQuadHarness();
     const rotorId = firstRotor(harness.document());

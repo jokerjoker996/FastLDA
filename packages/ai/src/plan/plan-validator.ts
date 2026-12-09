@@ -171,6 +171,8 @@ export function validatePlan(plan: AiPlan, ctx: ValidatePlanContext): PlanValida
 }
 
 function checkPermission(spec: CommandSpecSummary, policy: AiPolicy): string | null {
+  // 受控派生更新由几何桥和候选验收共同构造，不能由模型直接伪造网格。
+  if (spec.permission === 'W2') return `${spec.type} 是受控派生事务，模型不得直接构造或替换网格；请调用 design.rebuild_fairing`;
   if (policy.deniedCommandTypes.includes(spec.type)) {
     return `${spec.type} 在 AI 侧被禁止（deniedCommandTypes）`;
   }

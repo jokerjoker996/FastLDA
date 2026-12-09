@@ -1,0 +1,104 @@
+{
+  "schema": "fastlda.design/v1",
+  "schemaVersion": 1,
+  "documentId": "doc_00000000000000000000000002",
+  "revision": 1,
+  "units": { "length": "mm", "angle": "deg" },
+  "axes": { "forward": "+X", "right": "+Y", "up": "+Z", "eulerOrder": "Rz*Ry*Rx" },
+  "meta": {
+    "name": "原生评测双机臂布局",
+    "createdAtMs": 0,
+    "appVersion": "1.0.0-native-eval"
+  },
+  "globals": {},
+  "assets": {},
+  "components": {
+    "body_00000000000000000000000001": {
+      "id": "body_00000000000000000000000001",
+      "type": "body",
+      "name": "评测机身",
+      "parentId": null,
+      "order": 0,
+      "frame": { "position": [0, 0, 40], "rotationDeg": [0, 0, 0] },
+      "params": { "length": 220, "width": 90, "height": 60 },
+      "paramSources": {
+        "length": { "kind": "default" },
+        "width": { "kind": "default" },
+        "height": { "kind": "default" }
+      },
+      "geometry": { "templateId": "std.body.capsule", "generatorVersion": "1" }
+    },
+    "arm_00000000000000000000000001": {
+      "id": "arm_00000000000000000000000001",
+      "type": "arm",
+      "name": "右机臂",
+      "parentId": "body_00000000000000000000000001",
+      "order": 0,
+      "frame": { "position": [180, 0, 0], "rotationDeg": [0, 0, 0] },
+      "params": { "root": [0, 0, 0], "tip": [360, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+      "paramSources": {
+        "root": { "kind": "default" },
+        "tip": { "kind": "default" },
+        "section": { "kind": "default" },
+        "diameter": { "kind": "default" },
+        "taper": { "kind": "default" }
+      },
+      "geometry": { "templateId": "std.arm.tube", "generatorVersion": "1" }
+    },
+    "rot_00000000000000000000000001": {
+      "id": "rot_00000000000000000000000001",
+      "type": "rot",
+      "name": "右旋翼",
+      "parentId": "arm_00000000000000000000000001",
+      "order": 0,
+      "frame": { "position": [180, 0, 14], "rotationDeg": [0, 0, 0] },
+      "params": { "diameter": 320, "bladeCount": 2, "spinDir": "ccw", "display": "blades", "spinAxis": [0, 0, 1] },
+      "paramSources": {
+        "diameter": { "kind": "manual" },
+        "bladeCount": { "kind": "default" },
+        "spinDir": { "kind": "default" },
+        "display": { "kind": "default" },
+        "spinAxis": { "kind": "default" }
+      },
+      "geometry": { "templateId": "std.rotor.paddle", "generatorVersion": "1" }
+    },
+    "arm_00000000000000000000000002": {
+      "id": "arm_00000000000000000000000002",
+      "type": "arm",
+      "name": "后机臂",
+      "parentId": "body_00000000000000000000000001",
+      "order": 1,
+      "frame": { "position": [0, -180, 0], "rotationDeg": [0, 0, 90] },
+      "params": { "root": [0, 0, 0], "tip": [360, 0, 0], "section": "round", "diameter": 16, "taper": 0.85 },
+      "paramSources": {
+        "root": { "kind": "default" },
+        "tip": { "kind": "default" },
+        "section": { "kind": "default" },
+        "diameter": { "kind": "default" },
+        "taper": { "kind": "default" }
+      },
+      "geometry": { "templateId": "std.arm.tube", "generatorVersion": "1" }
+    },
+    "rot_00000000000000000000000002": {
+      "id": "rot_00000000000000000000000002",
+      "type": "rot",
+      "name": "后旋翼",
+      "parentId": "arm_00000000000000000000000002",
+      "order": 0,
+      "frame": { "position": [180, 0, 14], "rotationDeg": [0, 0, 0] },
+      "params": { "diameter": 320, "bladeCount": 2, "spinDir": "cw", "display": "blades", "spinAxis": [0, 0, 1] },
+      "paramSources": {
+        "diameter": { "kind": "default" },
+        "bladeCount": { "kind": "default" },
+        "spinDir": { "kind": "default" },
+        "display": { "kind": "default" },
+        "spinAxis": { "kind": "default" }
+      },
+      "geometry": { "templateId": "std.rotor.paddle", "generatorVersion": "1" }
+    }
+  },
+  "links": {},
+  "relations": {},
+  "rootOrder": ["body_00000000000000000000000001"],
+  "airfoils": {}
+}

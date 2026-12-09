@@ -47,7 +47,8 @@ function limits(options: LlmDesignParseOptions): Limits {
   return {
     maxBytes: options.maxBytes ?? 2 * 1024 * 1024,
     maxDepth: options.maxDepth ?? 32,
-    maxNodes: options.maxNodes ?? 512,
+    // JSON 标量节点 ≠ 模型部件数；部件数由编译器的 512 上限独立约束。
+    maxNodes: options.maxNodes ?? 16_384,
     maxArrayLength: options.maxArrayLength ?? 4096,
   }
 }

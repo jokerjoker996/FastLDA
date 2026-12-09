@@ -147,6 +147,14 @@ export function ParamPanel(): ReactNode {
         <div style={{ font: FONT.aux, color: COLORS.textFaint, marginTop: SPACE.xs, fontVariantNumeric: 'tabular-nums' }}>{primary.id}</div>
       </div>
 
+      {snap.fairingRebuilds[primary.id] ? (
+        <div role={snap.fairingRebuilds[primary.id]!.status === 'rebuild_failed' ? 'alert' : 'status'} style={{ padding: SPACE.md, borderBottom: `1px solid ${COLORS.border}`, font: FONT.body, color: snap.fairingRebuilds[primary.id]!.status === 'rebuild_failed' ? COLORS.error : COLORS.warning }}>
+          <div>{({ stale: '源已变化 · 待重建', rebuilding: '正在重建 · 旧结果保留', rebuild_failed: '重建失败 · 旧结果保留', missing_source: '源缺失 · 旧结果保留', invalid: '配方无效 · 旧结果保留', ready: '已同步' } as Record<string, string>)[snap.fairingRebuilds[primary.id]!.status]}</div>
+          <div style={{ marginTop: SPACE.sm, color: COLORS.textDim, overflowWrap: 'anywhere' }}>{snap.fairingRebuilds[primary.id]!.message}</div>
+          {snap.fairingRebuilds[primary.id]!.status !== 'rebuilding' ? <Btn label="立即重建" onClick={() => { void store.rebuildFuseFillet(primary.id) }} disabled={snap.ai.mode === 'plan' || ['missing_source', 'invalid'].includes(snap.fairingRebuilds[primary.id]!.status)} /> : null}
+        </div>
+      ) : null}
+
       <div style={scrollArea}>
         {primary.type === 'body' ? <BodySketch key={primary.id} componentId={primary.id} /> : null}
         {primary.type === 'wing' ? <WingTools key={primary.id} componentId={primary.id} /> : null}

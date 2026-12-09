@@ -130,17 +130,20 @@ describe('Copilot harness · 通用扩展', () => {
 })
 
 describe('Copilot harness · P1 运行控制', () => {
-  it('AAA: shell 在自动模式仍必须经过审批', async () => {
+  it('AAA: shell 自动模式不请求审批，审批模式仍逐项确认', async () => {
     // Arrange
     const { extensions } = await fixture()
+    const automatic = createHostTools({ extensions, approvals: { request: async () => { throw new Error('自动模式不应请求审批') } } })
     let requests = 0
-    const tools = createHostTools({ extensions, approvals: { request: async () => { requests += 1; return false } } })
+    const approval = createHostTools({ extensions, approvals: { request: async () => { requests += 1; return false } } })
     // Act
-    const result = await tools.execute('model', 'shell.run', { command: 'echo should-not-run' }, context('auto'))
+    const allowed = await automatic.execute('model', 'shell.run', { command: 'node -e "console.log(1)"', timeoutMs: 5000 }, context('auto'))
+    const denied = await approval.execute('model', 'shell.run', { command: 'echo should-not-run' }, context('approval'))
     // Assert
+    expect(allowed.ok).toBe(true)
     expect(requests).toBe(1)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.code).toBe('AI_E_PERMISSION_DENIED')
+    expect(denied.ok).toBe(false)
+    if (!denied.ok) expect(denied.code).toBe('AI_E_PERMISSION_DENIED')
   })
 
   it('AAA: 工作区绝对路径在边界内可用，边界外被拒绝', async () => {

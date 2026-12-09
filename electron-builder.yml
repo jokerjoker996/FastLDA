@@ -17,8 +17,9 @@ publish: null
 npmRebuild: false
 nodeGypRebuild: false
 buildDependenciesFromSource: false
-# 使用不含 default_app.asar 的独立 Electron ZIP，避免复制后删除造成文件锁。
-electronDist: ../FastLDA开发工具/electron-v45.4.1-win32-x64-nodefault.zip
+# 使用 pnpm 安装的官方 Electron，源码检出后即可复现，不依赖私有开发工具目录。
+# 可用 -c.electronDist=<目录或zip> 覆盖为受信任的本地镜像。
+electronDist: node_modules/electron/dist
 
 files:
   - out/**/*

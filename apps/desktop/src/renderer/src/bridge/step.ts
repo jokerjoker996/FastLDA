@@ -1,13 +1,10 @@
 /** 实验 STEP 导出：机身/圆机臂精确建模，翼面截面放样，其余部件走网格转换。 */
-import {
-  applyIncidenceAndFrame, composePose, computeAirfoilMetrics, resolveSectionAirfoil,
-  resolveWingSections, sectionRingPoints,
-  type AirfoilGeometry, type WingParams,
-} from '@fastlda/geometry'
-import { writeBinaryStl } from '@fastlda/io'
+import { composePose } from '@fastlda/geometry'
+import { writeBinaryStl, type FastLDADocument } from '@fastlda/io'
 import type { ComponentLike, DocumentLike } from '@fastlda/ui'
 import { buildExchangeScene } from './exchange'
 import { loadCad } from './cad-loader'
+import { buildAnalyticWing } from './analytic-wing'
 
 type Cad = typeof import('brepjs/quick')
 type CadShape = import('brepjs/quick').AnyShape
@@ -43,39 +40,8 @@ function worldFrame(document: DocumentLike, component: ComponentLike, seen = new
   return composePose(worldFrame(document, parent, seen), component.frame)
 }
 
-function mirrorLocal(points: [number, number, number][], plane: ComponentLike['mirrorPlane']): [number, number, number][] {
-  if (plane === 'xy') return points.map(([x, y, z]) => [x, y, -z])
-  if (plane === 'xz') return points.map(([x, y, z]) => [x, -y, z])
-  if (plane === 'yz') return points.map(([x, y, z]) => [-x, y, z])
-  return points
-}
-
-function airfoilTable(document: DocumentLike): Record<string, AirfoilGeometry> {
-  const table: Record<string, AirfoilGeometry> = {}
-  for (const [id, airfoil] of Object.entries(document.airfoils ?? {})) {
-    table[id] = {
-      name: airfoil.name,
-      upper: airfoil.upperPts,
-      lower: airfoil.lowerPts,
-      metrics: computeAirfoilMetrics(airfoil.upperPts, airfoil.lowerPts),
-    }
-  }
-  return table
-}
-
 function buildWing(cad: Cad, document: DocumentLike, component: ComponentLike): CadShape {
-  const params = component.params as unknown as WingParams
-  const table = airfoilTable(document)
-  const pose = worldFrame(document, component)
-  const wires = resolveWingSections(params).map((section) => {
-    const airfoil = resolveSectionAirfoil(section, { airfoils: table })
-    const local = sectionRingPoints(section, airfoil, { chordwisePoints: 25 })
-    const mirrored = mirrorLocal(local, component.mirrorPlane)
-    const points = applyIncidenceAndFrame(mirrored, params.incidenceDeg, pose)
-    const edges = points.map((point, index) => cad.line(point, points[(index + 1) % points.length]))
-    return cad.unwrap(cad.wireLoop(edges))
-  })
-  return cad.unwrap(cad.loft(wires, { ruled: true }))
+  return buildAnalyticWing(cad, document as unknown as FastLDADocument, component as unknown as FastLDADocument['components'][string], worldFrame(document, component)) as unknown as CadShape
 }
 
 function placeExact(cad: Cad, shape: CadShape, component: ComponentLike, document: DocumentLike): CadShape {

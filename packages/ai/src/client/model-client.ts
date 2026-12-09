@@ -38,6 +38,7 @@ import type {
 import { providerForLog } from '../providers/provider-profile';
 import { readCompletionStream } from './stream-parser';
 import { readTokenUsage } from './usage';
+import { readReasoningContent } from './reasoning-content';
 
 export interface ModelClient {
   chat(request: ChatRequest): Promise<ChatCompletionResult>
@@ -107,7 +108,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
     const requestShape = {
       sentTools: Array.isArray(body.tools),
       sentToolChoice: request.toolChoice ?? 'none',
-      sentJsonSchema: body.response_format !== undefined,
+      sentJsonSchema: body.response_format?.type === 'json_schema',
       sentImage: containsImage(request.messages),
     };
 
@@ -145,14 +146,21 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
         // 错误体只用于能力字段识别，且**必须**截断 + 脱敏后才允许离开本函数
         const rawText = await response.text();
         const hint = redactText(rawText, 512);
+        if (request.responseFormat !== undefined && (response.status === 400 || response.status === 422)) {
+          throw new AiError('AI_E_CAPABILITY_MISSING', '服务拒绝了 JSON Schema 结构化请求，可尝试 JSON Mode 回退', {
+            httpStatus: response.status,
+            hintKey: 'help.ai.capability.jsonSchema',
+          });
+        }
         throw classifyHttpStatus(response.status, hint, profile.model);
       }
 
       const contentType = response.headers?.get('content-type') ?? ''
-      const canStream = request.onToken !== undefined && body.stream === true && response.body && contentType.includes('text/event-stream')
+      const canStream = (request.onToken !== undefined || request.onReasoning !== undefined) && body.stream === true && response.body && contentType.includes('text/event-stream')
       const parsed = canStream
-        ? await readCompletionStream(response.body!, request.onToken!)
+        ? await readCompletionStream(response.body!, request.onToken ?? (() => undefined), request.onReasoning)
         : parseCompletion(await response.text(), profile.model);
+      if (!canStream && parsed.reasoningContent) request.onReasoning?.(parsed.reasoningContent)
       const latencyMs = options.clock.now() - startedAt;
       options.logger.log({
         event: 'ai.model.call_ok',
@@ -229,7 +237,9 @@ interface ChatRequestBody {
   parallel_tool_calls?: boolean
   reasoning_effort?: ReasoningEffort
   thinking?: { type: 'enabled' | 'disabled' }
-  response_format?: { type: 'json_schema'; json_schema: { name: string; schema: Record<string, unknown>; strict: boolean } }
+  response_format?:
+    | { type: 'json_object' }
+    | { type: 'json_schema'; json_schema: { name: string; schema: Record<string, unknown>; strict: boolean } }
 }
 
 function buildRequestBody(request: ChatRequest): ChatRequestBody {
@@ -239,7 +249,7 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
     messages: request.messages.map((message) => toWireMessage(message)),
     temperature: profile.params.temperature,
     max_tokens: Math.max(1, Math.min(request.maxTokens ?? profile.params.maxTokens, profile.params.maxTokens)),
-    stream: request.onToken !== undefined && profile.capabilities.streaming !== 'unsupported',
+    stream: (request.onToken !== undefined || request.onReasoning !== undefined) && profile.capabilities.streaming !== 'unsupported',
   };
 
   if (profile.params.topP !== null) body.top_p = profile.params.topP;
@@ -247,6 +257,9 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
   if (effort != null) {
     body.reasoning_effort = effort;
     body.thinking = { type: effort === 'none' ? 'disabled' : 'enabled' };
+  } else if (profile.model === 'step-5') {
+    // 默认保留服务推理档位，但显式请求可展示的思考内容；none 仍会禁用。
+    body.thinking = { type: 'enabled' };
   }
 
   if (request.tools !== undefined && request.tools.length > 0) {
@@ -260,15 +273,17 @@ function buildRequestBody(request: ChatRequest): ChatRequestBody {
   }
 
   if (request.responseFormat !== undefined) {
-    body.response_format = {
-      type: 'json_schema',
-      json_schema: {
-        name: request.responseFormat.name,
-        schema: request.responseFormat.schema,
-        // 未显式要求时保持旧服务的非严格行为；严格模式由具体请求选择。
-        strict: request.responseFormat.strict ?? false,
-      },
-    };
+    body.response_format = request.responseFormat.type === 'json_object'
+      ? { type: 'json_object' }
+      : {
+          type: 'json_schema',
+          json_schema: {
+            name: request.responseFormat.name,
+            schema: request.responseFormat.schema,
+            // 未显式要求时保持旧服务的非严格行为；严格模式由具体请求选择。
+            strict: request.responseFormat.strict ?? false,
+          },
+        };
   }
 
   return body;
@@ -311,6 +326,7 @@ function buildHeaders(profile: ProviderProfile, apiKey: string | null | undefine
 
 interface ParsedCompletion {
   content: string
+  reasoningContent?: string
   toolCalls: ToolCallLike[]
   finishReason: string | null
   responseModel: string | null
@@ -344,9 +360,11 @@ export function parseCompletion(rawText: string, model: string): ParsedCompletio
   const content = readContent(message.content);
   const toolCalls = readToolCalls(message.tool_calls);
   const finishReason = typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+  const reasoningContent = readReasoningContent(message.reasoning_content ?? message.reasoning ?? choice.reasoning_content);
 
   return {
     content,
+    ...(reasoningContent ? { reasoningContent } : {}),
     toolCalls,
     finishReason,
     responseModel: typeof record.model === 'string' && record.model.trim() ? record.model.trim() : null,

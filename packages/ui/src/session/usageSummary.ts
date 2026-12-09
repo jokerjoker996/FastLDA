@@ -10,6 +10,7 @@ export interface ModelUsageEntry {
 export interface SessionUsageSummary {
   entries: ModelUsageEntry[]
   modelCalls: number
+  /** 任一调用未报告该字段时为 null；已知部分不会被冒充为完整总量。 */
   promptTokens: number | null
   uncachedPromptTokens: number | null
   completionTokens: number | null
@@ -29,7 +30,6 @@ export interface CostTimelinePoint {
 }
 
 const emptyExecution = (id: string): AiEvidenceExecution => ({ runnerId: id, requestedModel: null, actualModel: null, reasoningEffort: null, modelCalls: 0, usage: null })
-const add = (left: number | null, right: number | null): number | null => right === null ? left : (left ?? 0) + right
 
 export function executionsFromActivities(activities: readonly AiActivity[]): ModelUsageEntry[] {
   return activities.filter(item => item.type === 'model.completed' && item.status === 'ok').map(item => ({
@@ -61,7 +61,8 @@ export function entryCostCny(entry: ModelUsageEntry): number | null {
   if (!cost) return null
   if (cost.totalCny !== null) return cost.totalCny
   if (cost.status !== 'partial') return null
-  return (cost.uncachedInputCny ?? 0) + (cost.cachedInputCny ?? 0) + (cost.outputCny ?? 0)
+  const parts = [cost.uncachedInputCny, cost.cachedInputCny, cost.outputCny].filter((value): value is number => value !== null)
+  return parts.length ? parts.reduce((sum, value) => sum + value, 0) : null
 }
 
 export function buildCostTimeline(entries: readonly ModelUsageEntry[]): CostTimelinePoint[] {
@@ -79,16 +80,26 @@ export function buildCostTimeline(entries: readonly ModelUsageEntry[]): CostTime
 export function summarizeModelUsage(entries: readonly ModelUsageEntry[]): SessionUsageSummary {
   const unique = new Map(entries.map(entry => [entry.id, entry]))
   const output: SessionUsageSummary = { entries: [...unique.values()], modelCalls: 0, promptTokens: null, uncachedPromptTokens: null, completionTokens: null, cachedTokens: null, totalCny: 0, knownCny: 0, incomplete: false, usageIncomplete: false, sources: [] }
+  let promptComplete = true
+  let uncachedComplete = true
+  let completionComplete = true
+  let cachedComplete = true
   for (const entry of output.entries) {
     const { execution } = entry
     output.modelCalls += execution.modelCalls
-    output.promptTokens = add(output.promptTokens, execution.usage?.promptTokens ?? null)
-    output.completionTokens = add(output.completionTokens, execution.usage?.completionTokens ?? null)
-    output.cachedTokens = add(output.cachedTokens, execution.usage?.cachedTokens ?? null)
     const prompt = execution.usage?.promptTokens ?? null
+    const completion = execution.usage?.completionTokens ?? null
     const cached = execution.usage?.cachedTokens ?? null
-    output.uncachedPromptTokens = prompt !== null && cached !== null ? add(output.uncachedPromptTokens, Math.max(0, prompt - cached)) : null
-    if (!execution.usage || prompt === null || cached === null || execution.usage.completionTokens === null) output.usageIncomplete = true
+    if (prompt === null) { promptComplete = false; output.promptTokens = null }
+    else if (promptComplete) output.promptTokens = (output.promptTokens ?? 0) + prompt
+    if (completion === null) { completionComplete = false; output.completionTokens = null }
+    else if (completionComplete) output.completionTokens = (output.completionTokens ?? 0) + completion
+    if (cached === null) { cachedComplete = false; output.cachedTokens = null }
+    else if (cachedComplete) output.cachedTokens = (output.cachedTokens ?? 0) + cached
+    const uncached = prompt !== null && cached !== null ? Math.max(0, prompt - cached) : null
+    if (uncached === null) { uncachedComplete = false; output.uncachedPromptTokens = null }
+    else if (uncachedComplete) output.uncachedPromptTokens = (output.uncachedPromptTokens ?? 0) + uncached
+    if (!execution.usage || uncached === null || completion === null) output.usageIncomplete = true
     const cost: AiCostEstimate | undefined = execution.cost
     if (!cost || cost.status !== 'estimated' || cost.totalCny === null) {
       output.incomplete = true

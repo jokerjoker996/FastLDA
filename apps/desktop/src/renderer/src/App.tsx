@@ -18,6 +18,7 @@ import { createCoreBackend, type CoreBackend } from './bridge/core'
 import { createChecksPort } from './bridge/checks'
 import { createAiPort, createDesktopPort, primeDesktopBridge } from './bridge/desktop'
 import { createBooleanGeometryPort } from './bridge/boolean'
+import { createFairingGeometryPort } from './bridge/fairing-port'
 import { createAeroPort } from './bridge/aero'
 import { createAeroWorkspace } from './bridge/aero-workspace'
 
@@ -47,6 +48,7 @@ export function App(): ReactNode {
       ai: createAiPort(backend),
       desktop: withDocumentSwap(createDesktopPort(), backend),
       booleanGeometry: createBooleanGeometryPort(),
+      fairingGeometry: createFairingGeometryPort(),
       aero,
       aeroWorkspace,
       paramCatalog: {

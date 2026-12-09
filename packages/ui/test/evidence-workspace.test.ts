@@ -32,7 +32,9 @@ describe('F01 工作台证据投影 · AAA', () => {
     // Assert
     expect(html).toContain('证据')
     expect(html).toContain('响应 step-5')
-    expect(html).toContain('用量 2 次 · ¥0.01')
+    expect(html).toContain('aria-label="当前会话用量卡片"')
+    expect(html).toContain('2 次调用')
+    expect(html).toContain('¥0.01')
     expect(html).not.toContain('aria-label="用量与估算费用"')
     expect(html).toContain('公开按量估算 ¥0.01')
     expect(html).toContain('假设')

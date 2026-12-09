@@ -80,7 +80,7 @@ describe('F01 子任务证据适配 · AAA', () => {
     const node = snapshot.graphs[0]!.nodes[0]!
     expect(node).toMatchObject({
       id: 'agent_1', kind: 'model', role: 'modeling', status: 'completed', baseRevision: 0,
-      budget: { maxModelCalls: 64, maxToolCalls: 256, maxDurationMs: 1_800_000 },
+      budget: { maxModelCalls: 256, maxToolCalls: 2048, maxDurationMs: 14_400_000 },
       execution: {
         runnerId: 'run_agent_1', requestedModel: 'step-requested', actualModel: 'step-actual-response',
         reasoningEffort: 'high', modelCalls: 3,

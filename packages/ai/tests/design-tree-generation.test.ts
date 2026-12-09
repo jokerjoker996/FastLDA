@@ -40,21 +40,46 @@ describe('LLM 生成树模型通道 · AAA', () => {
     expect(repair).toContain('repairSchemaVersion')
   })
 
-  it('AAA: 服务端拒绝严格 response_format 时回退纯文本，本地权威校验不放宽', async () => {
+  it('AAA: 服务端拒绝 JSON Schema 时回退 json_object，本地权威校验不放宽', async () => {
     // Arrange
     const requests: DesignTreeChatRequest[] = []
     // Act
     const result = await generateDesignTree(input(async request => {
       requests.push(request)
-      if (request.responseFormat) throw new AiError('AI_E_CAPABILITY_MISSING', '不支持 json_schema.strict', { hintKey: 'help.ai.capability.jsonSchema' })
+      if (request.responseFormat?.type !== 'json_object') throw new AiError('AI_E_CAPABILITY_MISSING', '不支持 json_schema', { hintKey: 'help.ai.capability.jsonSchema' })
       return response(`说明文字\n\`\`\`json\n${JSON.stringify(valid)}\n\`\`\``)
     }))
     // Assert
     expect(result.ok).toBe(true)
     expect(requests).toHaveLength(2)
     expect(requests[0]?.responseFormat?.strict).toBe(true)
-    expect(requests[1]?.responseFormat).toBeUndefined()
+    expect(requests[1]?.responseFormat).toMatchObject({ type: 'json_object', strict: false })
     expect(result.repairAttemptsUsed).toBe(0)
+  })
+
+  it('AAA: 整机尺寸修复反馈包含目标与实测，不允许删除用户验收', async () => {
+    // Arrange
+    const requests: DesignTreeChatRequest[] = []
+    const invalid = structuredClone(valid) as Omit<typeof valid, 'acceptance'> & { acceptance: unknown[] }
+    invalid.acceptance = [{ check: 'assembly_bbox_size', equals: [500, 200, 100] }]
+    const intermediate = structuredClone(invalid)
+    intermediate.roots[0]!.params.length = 400
+    const corrected = structuredClone(invalid)
+    corrected.roots[0]!.params.length = 500
+    // Act
+    const result = await generateDesignTree(input(async request => {
+      requests.push({ ...request, messages: request.messages.map(message => ({ ...message })) })
+      return response(JSON.stringify(requests.length === 1 ? invalid : requests.length === 2 ? intermediate : corrected))
+    }, 4))
+    // Assert
+    expect(result.ok, JSON.stringify(result.issues)).toBe(true)
+    expect(result.repairAttemptsUsed).toBe(2)
+    expect(requests).toHaveLength(3)
+    const repair = requests[1]?.messages.at(-1)?.content ?? ''
+    expect(repair).toContain('目标=[500,200,100]')
+    expect(repair).toContain('实测=[600,200,100]')
+    expect(repair).toContain('保留用户明确要求的验收条件')
+    expect(JSON.parse(result.candidateText).acceptance).toEqual(invalid.acceptance)
   })
 
   it('AAA: 非能力缺失错误原样抛出，不借回退吞错', async () => {
@@ -68,10 +93,10 @@ describe('LLM 生成树模型通道 · AAA', () => {
     let calls = 0
     // Act
     const result = await generateDesignTree(input(async () => { calls += 1; return response(JSON.stringify(bad)) }, 99))
-    // Assert: 即使宿主配置过大，这个通道也最多修复一次
+    // Assert: 连续返修仍有明确上限，不将无效候选当作成功
     expect(result.ok).toBe(false)
-    expect(result.repairAttemptsUsed).toBe(1)
-    expect(calls).toBe(2)
+    expect(result.repairAttemptsUsed).toBe(4)
+    expect(calls).toBe(5)
     expect(result.issues[0]?.code).toBe('E_REQUIREMENT_FAILED')
     expect(result.issues[0]?.message).toContain('acceptance[0]')
   })

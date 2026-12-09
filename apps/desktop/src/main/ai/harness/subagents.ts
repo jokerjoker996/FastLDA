@@ -54,14 +54,14 @@ interface Options {
 }
 
 const ROLE_LABEL: Record<AgentRole, string> = { modeling: '建模', solver: '求解', analysis: '分析' }
-const COMMON_TOOLS = ['design.get_state', 'design.get_selection', 'design.list_parts', 'design.query_spatial', 'design.get_available_rules', 'design.validate', 'view.get_state', 'agents.list', 'agents.read', 'agents.post']
+const COMMON_TOOLS = ['design.get_state', 'design.get_selection', 'design.list_parts', 'design.query_spatial', 'design.get_available_rules', 'design.get_modeling_context', 'design.validate', 'geometry.measure', 'view.get_state', 'agents.list', 'agents.read', 'agents.post']
 const ROLE_TOOLS: Record<AgentRole, string[]> = {
-  modeling: [...COMMON_TOOLS, 'design.preview_commands', 'design.reject_preview', 'view.select', 'view.fit', 'checks.run', 'aero.get_capabilities', 'aero.get_setup', 'aero.get_result'],
+  modeling: [...COMMON_TOOLS, 'design.preview_parametric_edit', 'design.inspect_candidate', 'design.finalize_candidate', 'design.preview_commands', 'design.reject_preview', 'view.select', 'view.fit', 'checks.run', 'aero.get_capabilities', 'aero.get_setup', 'aero.get_result'],
   solver: [...COMMON_TOOLS, 'aero.get_capabilities', 'aero.get_setup', 'aero.propose_setup', 'aero.run', 'aero.get_progress', 'aero.cancel', 'aero.get_result', 'checks.run'],
   analysis: [...COMMON_TOOLS, 'checks.run', 'aero.get_capabilities', 'aero.get_setup', 'aero.get_progress', 'aero.get_result'],
 }
 const ROLE_INSTRUCTION: Record<AgentRole, string> = {
-  modeling: '你负责参数化几何。先读取实际部件和参数，再用 design.preview_commands 生成命令；自定义机身使用 shape=custom、3–8 个严格递增站位、每站 family=custom 与 3–128 个局部 Y/Z 毫米点 customLoop。旋翼 airfoilId 只能引用已有翼型，不得复制坐标或编造资产。只提交一次完整事务，不直接修改文件。',
+  modeling: '你负责参数化几何。先用 design.get_modeling_context 读取实际部件、参数、链接和规则；现有设计参数编辑优先走 preview_parametric_edit → inspect_candidate → 有界修复 → finalize_candidate，必须声明 acceptance，不得放宽硬约束或改动非目标部件。其他命令使用 design.preview_commands。自定义机身使用 shape=custom、3–8 个严格递增站位、每站 family=custom 与 3–128 个局部 Y/Z 毫米点 customLoop。旋翼 airfoilId 只能引用已有翼型，不得复制坐标或编造资产。只提交一次完整事务，不直接修改文件。',
   solver: '你负责求解配置和执行。先读 aero.get_capabilities/get_setup；只使用当前服务实际支持的求解模式，结果必须来自 aero.get_result 并保留 resultRevision、stale、converged 和 warnings。缺少输入时明确停止，禁止编造升力、效率或收敛结论。',
   analysis: '你负责独立检查与解释。通过只读设计、检查和真实 aero 结果寻找问题；区分已验证事实、缺失数据和推断。不要创建几何或运行求解，可用 agents.post 给其他角色留下有界证据。',
 }

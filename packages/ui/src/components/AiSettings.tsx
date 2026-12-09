@@ -3,6 +3,7 @@ import { useEditor, useEditorStore } from '../hooks/useEditor'
 import { COLORS, FONT, SPACE } from '../styles/tokens'
 import { Btn } from './common'
 import { MemorySettings } from './MemorySettings'
+import { UsageHistorySettings } from './UsageHistorySettings'
 import type { AiCheckpointSummary, AiTerminalSession, McpServerState } from '../ports'
 
 const inputStyle: CSSProperties = {
@@ -11,16 +12,16 @@ const inputStyle: CSSProperties = {
   font: FONT.body, padding: `${SPACE.md}px`, minHeight: 30,
 }
 
-type Tab = 'model' | 'memory' | 'sessions' | 'changes' | 'tools' | 'skills' | 'plugins' | 'mcp' | 'terminal' | 'workspace'
-const tabs: { id: Tab; label: string }[] = [
-  { id: 'model', label: '模型' }, { id: 'memory', label: '记忆' }, { id: 'sessions', label: '会话' }, { id: 'changes', label: '变更' },
+export type AiSettingsTab = 'model' | 'memory' | 'sessions' | 'usage' | 'changes' | 'tools' | 'skills' | 'plugins' | 'mcp' | 'terminal' | 'workspace'
+const tabs: { id: AiSettingsTab; label: string }[] = [
+  { id: 'model', label: '模型' }, { id: 'memory', label: '记忆' }, { id: 'sessions', label: '会话' }, { id: 'usage', label: '历史用量' }, { id: 'changes', label: '变更' },
   { id: 'tools', label: '工具' }, { id: 'skills', label: '技能' }, { id: 'plugins', label: '插件' }, { id: 'mcp', label: 'MCP' }, { id: 'terminal', label: '终端' }, { id: 'workspace', label: '工作区' },
 ]
 
-export function AiSettings({ onClose }: { onClose: () => void }): ReactNode {
+export function AiSettings({ onClose, initialTab = 'model' }: { onClose: () => void; initialTab?: AiSettingsTab }): ReactNode {
   const store = useEditorStore()
   const snap = useEditor()
-  const [tab, setTab] = useState<Tab>('model')
+  const [tab, setTab] = useState<AiSettingsTab>(initialTab)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [secret, setSecret] = useState('')
@@ -88,6 +89,8 @@ export function AiSettings({ onClose }: { onClose: () => void }): ReactNode {
             {snap.ai.sessions.length === 0 ? <Loading text="还没有可恢复的历史会话" /> : null}
           </div>
         ) : null}
+
+        {tab === 'usage' ? <UsageHistorySettings /> : null}
 
         {tab === 'changes' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md }}>

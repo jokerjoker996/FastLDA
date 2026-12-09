@@ -435,16 +435,18 @@ export function stringifyContext(context: AiContext): string {
 export function buildUserContent(
   context: AiContext,
   userText: string,
-): { type: 'text'; text: string }[] | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] {
+  webImages: import('../types').AiImageAttachment[] = [],
+): ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] {
   const textPart = { type: 'text' as const, text: `${userText}\n\n# 设计上下文（只读 JSON）\n${stringifyContext(context)}` };
-  if (!context.view.included || context.view.image === undefined) {
-    return [textPart];
-  }
+  const images = [
+    ...(context.view.included && context.view.image ? [context.view.image] : []),
+    ...webImages,
+  ].slice(0, 3);
   return [
     textPart,
-    {
+    ...images.map(image => ({
       type: 'image_url' as const,
-      image_url: { url: `data:${context.view.image.mime};base64,${context.view.image.dataBase64}` },
-    },
+      image_url: { url: `data:${image.mime};base64,${image.dataBase64}` },
+    })),
   ];
 }

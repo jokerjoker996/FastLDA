@@ -158,6 +158,7 @@ export {
   type GeneratedDesignTreeSchema
 } from './design/tree-gen-schema'
 export {
+  CANDIDATE_ACCEPTANCE_CHECK_GUIDE,
   validateDesignCandidate,
   type CandidateCheckResult,
   type CandidateCheckStatus,
@@ -167,6 +168,43 @@ export {
   type DesignCandidateValidationOptions,
   type DesignCandidateValidationResult
 } from './design/candidate-validation'
+export {
+  PARAMETRIC_EDIT_SCHEMA,
+  compileParametricEdit,
+  inspectParametricCandidate,
+  type ParametricCandidateReport,
+  type ParametricEditInput,
+  type ParametricEditStatus,
+  type ParametricSetParamItem
+} from './design/parametric-edit'
+export {
+  GEOMETRY_METRICS,
+  GEOMETRY_SPACES,
+  MODELING_CONTEXT_INCLUDES,
+  MODELING_SCOPES,
+  buildAvailableRules,
+  getModelingContext,
+  measureGeometry,
+  type AabbProjection,
+  type AirfoilProjection,
+  type AvailableRuleProjection,
+  type GeometryMeasureInput,
+  type GeometryMeasureResult,
+  type GeometryMetric,
+  type GeometryPartMeasurement,
+  type GeometrySpace,
+  type ModelingContextInclude,
+  type ModelingContextInput,
+  type ModelingContextResult,
+  type ModelingPartProjection,
+  type ModelingScope,
+  type ModelingTargetInput,
+  type ProjectionNotice,
+  type ReadonlySessionState,
+  type TemplateProjection,
+  type ValidationProjection,
+  type WorldFrameProjection
+} from './design/modeling-readonly'
 
 // ── 交换格式 ──
 export {

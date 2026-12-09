@@ -299,6 +299,59 @@ export const componentCreate: CommandSpec<ComponentCreatePayload> = {
   }
 };
 
+export interface ComponentUpdateDerivedPayload {
+  componentId: ComponentId
+  params: Component['params']
+  geometry: { templateId: string; generatorVersion: string }
+  mesh: NonNullable<Component['mesh']>
+  notes?: string
+}
+
+/** 仅更新受控派生结果，保留 id、层级、引用和一次撤销事务。 */
+export const componentUpdateDerived: CommandSpec<ComponentUpdateDerivedPayload> = {
+  type: 'component.update_derived',
+  parsePayload(payload) {
+    const componentId = payloadString(payload, 'componentId');
+    const rawGeometry = payloadObject(payload, 'geometry');
+    const mesh = payload['mesh'];
+    if (!isComponentMesh(mesh)) throw new FastLDAError({ code: 'E_SCHEMA', message: 'payload.mesh 必须是有效的三角网格', refs: { componentId } });
+    return {
+      componentId,
+      params: payloadObject(payload, 'params', { fallbackEmpty: true }),
+      geometry: {
+        templateId: payloadString(rawGeometry, 'templateId'),
+        generatorVersion: payloadString(rawGeometry, 'generatorVersion')
+      },
+      mesh: {
+        positions: [...mesh.positions], indices: [...mesh.indices],
+        ...(mesh.normals ? { normals: [...mesh.normals] } : {})
+      },
+      ...(optionalString(payload, 'notes') === undefined ? {} : { notes: optionalString(payload, 'notes') })
+    };
+  },
+  validate(document, payload) {
+    const component = document.components[payload.componentId];
+    if (!component) throw new FastLDAError({ code: 'E_UNKNOWN_COMPONENT', message: `派生部件 ${payload.componentId} 不存在`, refs: { componentId: payload.componentId } });
+    if (component.geometry?.templateId !== 'fastlda.operation.fuse_fillet' || payload.geometry.templateId !== component.geometry.templateId) {
+      throw new FastLDAError({ code: 'E_IMMUTABLE_FIELD', message: '只允许更新同模板的派生融合结果', refs: { componentId: payload.componentId } });
+    }
+    for (const [key, value] of Object.entries(payload.params)) assertParamValue(payload.componentId, key, value);
+  },
+  apply(draft, payload) {
+    const component = draft.components[payload.componentId]!;
+    component.params = structuredClone(payload.params);
+    component.paramSources = Object.fromEntries(Object.keys(payload.params).map(key => [key, component.paramSources[key] ?? { kind: 'default' }]));
+    component.geometry = { ...payload.geometry };
+    component.mesh = {
+      positions: [...payload.mesh.positions], indices: [...payload.mesh.indices],
+      ...(payload.mesh.normals ? { normals: [...payload.mesh.normals] } : {})
+    };
+    if (payload.notes !== undefined) component.notes = payload.notes;
+  },
+  affected(_document, payload) { return [payload.componentId]; },
+  describe(payload) { return `更新派生几何 ${payload.componentId}`; }
+};
+
 function defaultNameOf(type: Component['type']): string {
   const map: Record<string, string> = {
     asm: '组件',

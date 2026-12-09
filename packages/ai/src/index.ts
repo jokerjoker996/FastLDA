@@ -133,6 +133,8 @@ export {
 export type { BuildContextInput, ContextLimits } from './context/context-builder';
 export { compactHistory } from './context/compaction';
 export type { CompactedHistory } from './context/compaction';
+export { compactChatContext, contextWindowTokens, emptyDesignOutputTokens, estimateMessageTokens, isStep5Model, STEP5_CONTEXT_WINDOW_TOKENS, STEP5_MAX_OUTPUT_TOKENS } from './context/context-budget';
+export type { ContextCompactionOptions, ContextCompactionResult } from './context/context-budget';
 
 /* ── 计划 ── */
 export {

@@ -240,7 +240,8 @@ export function createAiIpcHandlers(deps: AiIpcHandlerDeps): Record<string, IpcH
       const record = asRecord(payload, 'run-turn')
       return service.runTurn({
         text: readString(record, 'text'),
-        webSearch: record.webSearch === true,
+        // 联网能力默认允许；false 仅保留给程序化隐私调用，不代表每个回合都发请求。
+        webSearch: record.webSearch !== false,
         ...(typeof record.webSearchQuery === 'string' ? { webSearchQuery: record.webSearchQuery } : {}),
         ...(typeof record.providerId === 'string' ? { providerId: record.providerId } : {}),
         mode: record.mode === 'plan' || record.mode === 'auto' || record.mode === 'develop' ? record.mode : 'approval',

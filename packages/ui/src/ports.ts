@@ -359,6 +359,8 @@ export interface AiActivity {
   detail?: string
   timestampMs: number
   aiRunId?: string
+  /** 主进程签发的唯一模型调用 ID，用于会话活动与持久账本去重。 */
+  callId?: string
   requestedModel?: string
   actualModel?: string | null
   reasoningEffort?: CopilotEffort
@@ -400,6 +402,34 @@ export interface AiEvidenceExecution {
   modelCalls: number
   usage: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null } | null
   cost?: AiCostEstimate
+}
+
+export interface AiUsageHistoryEntry {
+  id: string
+  sessionId: string
+  source: 'conversation' | 'subagent' | 'consult'
+  timestampMs: number
+  execution: AiEvidenceExecution
+}
+export interface AiUsageHistoryQuery {
+  fromMs?: number
+  toMs?: number
+  sessionId?: string
+}
+export interface AiUsageHistory {
+  entries: AiUsageHistoryEntry[]
+  coverage: {
+    source: 'persistent-ledger-and-saved-sessions'
+    firstRecordedAtMs: number | null
+    lastRecordedAtMs: number | null
+    recordCount: number
+    ledgerRecordCount: number
+    sessionCount: number
+    savedSessionsScanned: number
+    legacyActivityLimitSessions: number
+    corruptedRecords: number
+    corruptedSessions: number
+  }
 }
 
 export interface AiArtifactSummary {
@@ -497,6 +527,8 @@ export interface AiRunEvent {
   reasoningEffort?: CopilotEffort
   usage?: { promptTokens: number | null; completionTokens: number | null; cachedTokens: number | null }
   cost?: AiCostEstimate
+  /** 主进程长程执行器签发；普通界面输入不得自行指定。 */
+  taskGraphId?: string
 }
 
 export interface AiCapabilities {
@@ -602,6 +634,8 @@ export interface AiPort {
   installPlugin?(): Promise<{ ok: true; capabilities: AiCapabilities; canceled?: boolean } | { ok: false; message: string }>
   importAttachments?(files?: CopilotAttachmentInput[], document?: DocumentLike): Promise<{ ok: true; attachments: CopilotAttachment[] } | { ok: false; message: string; code?: string }>
   saveSession?(session: AiSessionData): Promise<boolean>
+  /** 主进程持久账本与全部已保存会话的去重历史；响应不包含提示、消息或设计参数。 */
+  getUsageHistory?(query?: AiUsageHistoryQuery): Promise<AiUsageHistory>
   listSessions?(): Promise<AiSessionSummary[]>
   loadSession?(id?: string): Promise<AiSessionData | null>
   renameSession?(id: string, title: string): Promise<boolean>
@@ -692,6 +726,37 @@ export interface BooleanGeometryPort {
   }>
 }
 
+export interface FuseFilletInput {
+  sourceA: ComponentId
+  sourceB: ComponentId
+  radius?: number | { start: number; end: number }
+  edgePolicy?: 'junction' | 'all_supported'
+  sourcePolicy?: 'consume' | 'preserve'
+  name?: string
+}
+
+export type FairingRebuildStatus = 'ready' | 'stale' | 'rebuilding' | 'rebuild_failed' | 'missing_source' | 'invalid'
+
+export interface FairingRebuildResult {
+  componentId: ComponentId
+  status: FairingRebuildStatus
+  message: string | null
+  sourceHash?: string
+}
+
+/** 由桌面几何桥注入；UI 不直接加载 OCCT 或引用 apps。 */
+export interface FairingGeometryPort {
+  templateId: string
+  generatorVersion: string
+  evaluate(document: DocumentLike, input: FuseFilletInput): Promise<{
+    intent: string
+    commands: { type: string; payload: Record<string, unknown> }[]
+    evidence: { sourceHash: string; [key: string]: unknown }
+  }>
+  inspectRebuild?(document: DocumentLike, derivedId: ComponentId): FairingRebuildResult
+  rebuild?(document: DocumentLike, derivedId: ComponentId): ReturnType<FairingGeometryPort['evaluate']>
+}
+
 /** 界面拿到的全部外部能力；缺项即降级（无 AI 配置也要能完整设计）。 */
 export interface EditorPorts {
   bus: CommandBusPort
@@ -702,6 +767,7 @@ export interface EditorPorts {
   ai?: AiPort
   desktop?: DesktopPort
   booleanGeometry?: BooleanGeometryPort
+  fairingGeometry?: FairingGeometryPort
   aero?: AeroPort
   aeroWorkspace?: AeroWorkspacePort
   now?: () => number

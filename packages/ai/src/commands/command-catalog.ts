@@ -7,7 +7,7 @@
  * **不复制** payload 的 zod schema —— 深度校验的权威在内核，AI 做的是预检。
  *
  * 三条硬规则（01 §5.6.1 答复 1；04 §5.1 命名空间红线）：
- * 1. 命令 `type` 只能是下表 23 个键之一（01 §6.2 表内 20 行，其中 3 行各含两个键）；
+ * 1. 命令 `type` 只能是下表 28 个核心注册键之一；
  * 2. `design.*` / `parts.*` 是**工具名**，出现在命令 `type` 里一律 `E_UNKNOWN_COMMAND`；
  * 3. `previewId` 不是命令字段；`id` / `transactionId` / `createdAtMs` 由 `CommandBus` 补齐。
  */
@@ -15,13 +15,13 @@
 import type { ToolPermission } from '../types'
 
 /**
- * 01 §6.2 的 20 行展开成 23 个注册表键（`link.*`、`asset.*`、`airfoil.*` 各含两个动作）。
- * 顺序与报告表格一致，便于人工对表。
+ * 核心注册表当前共 28 个键；按域与既有报告表顺序组织，便于人工对表。
  */
 export const COMMAND_KEYS_V1 = [
   'doc.init_from_template',
   'doc.import_candidate',
   'component.create',
+  'component.update_derived',
   'component.delete',
   'component.reparent',
   'component.set_frame',
@@ -29,6 +29,9 @@ export const COMMAND_KEYS_V1 = [
   'component.set_params',
   'component.rename',
   'component.clone',
+  'component.mirror',
+  'component.array',
+  'component.coaxial',
   'component.set_mount',
   'relation.upsert',
   'relation.update_rule',
@@ -41,6 +44,7 @@ export const COMMAND_KEYS_V1 = [
   'wing.add_section',
   'wing.update_section',
   'wing.remove_section',
+  'wing.set_sections',
   'airfoil.register',
   'airfoil.replace',
 ] as const
@@ -134,6 +138,18 @@ const SPECS: CommandSpecSummary[] = [
     aiDefaultAllowed: false,
     permission: 'W3',
     summary: '从严格树或编译后 LLM 候选创建新设计（AI 默认禁止，需用户确认预览）',
+  },
+  {
+    type: 'component.update_derived',
+    requires: ['componentId', 'params', 'geometry', 'mesh'],
+    componentRefs: [{ field: 'componentId', many: false }],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: [],
+    aiDefaultAllowed: false,
+    permission: 'W2',
+    summary: '内部受控派生更新；模型必须调用 design.rebuild_fairing，不得直接提供网格',
   },
   {
     type: 'component.create',
@@ -233,6 +249,42 @@ const SPECS: CommandSpecSummary[] = [
     aiDefaultAllowed: true,
     permission: 'W1',
     summary: "复制部件；relationPolicy 'keep'|'break'、linkPolicy 'instance'|'independent'",
+  },
+  {
+    type: 'component.mirror',
+    requires: ['componentId'],
+    componentRefs: [{ field: 'componentId', many: false }],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: [],
+    aiDefaultAllowed: true,
+    permission: 'W1',
+    summary: "镜像复制部件；plane 默认 'yz'，linkPolicy 默认 'instance'",
+  },
+  {
+    type: 'component.array',
+    requires: ['componentId', 'count'],
+    componentRefs: [{ field: 'componentId', many: false }],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: ['count', 'radiusMm'],
+    aiDefaultAllowed: true,
+    permission: 'W1',
+    summary: '创建 2–24 个部件的环形阵列；radiusMm 必须大于 0',
+  },
+  {
+    type: 'component.coaxial',
+    requires: ['componentId'],
+    componentRefs: [{ field: 'componentId', many: false }],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: [],
+    aiDefaultAllowed: true,
+    permission: 'W1',
+    summary: '创建共轴旋翼；spacingMm 非零（可为负），alternateSpin 默认 true',
   },
   {
     type: 'component.set_mount',
@@ -379,6 +431,18 @@ const SPECS: CommandSpecSummary[] = [
     summary: '删截面（剩余必须 ≥ 2）',
   },
   {
+    type: 'wing.set_sections',
+    requires: ['componentId', 'sections'],
+    componentRefs: [{ field: 'componentId', many: false }],
+    relationRefs: [],
+    linkRefs: [],
+    paramKeys: [],
+    positiveFields: [],
+    aiDefaultAllowed: true,
+    permission: 'W1',
+    summary: '一次事务写回 2–12 个翼面截面；每项须含 stationSpan 与正数 chord',
+  },
+  {
     type: 'airfoil.register',
     requires: ['airfoil'],
     componentRefs: [],
@@ -419,7 +483,7 @@ export interface CommandCatalog {
   isToolNamespace(type: string): boolean
 }
 
-/** 默认目录：01 §6.2 的 23 个键 */
+/** 默认目录：核心注册表当前的 28 个键 */
 export function createDefaultCommandCatalog(): CommandCatalog {
   return {
     keys: () => COMMAND_KEYS_V1,

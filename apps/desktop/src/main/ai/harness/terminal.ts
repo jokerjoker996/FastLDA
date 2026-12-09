@@ -99,7 +99,7 @@ export function createTerminalManager(): TerminalManager {
 const object = (properties: Record<string, unknown> = {}, required: string[] = []): Record<string, unknown> => ({ type: 'object', additionalProperties: false, properties, required })
 const DEFINITIONS: (ToolDefinition & { parameters: Record<string, unknown> })[] = [
   { name: 'terminal.open', permission: 'W3', description: '打开持久终端会话', fields: [], parameters: object({ title: { type: 'string' }, cwd: { type: 'string' }, shell: { type: 'string' } }) },
-  { name: 'terminal.write', permission: 'W3', description: '向持久终端写入命令或输入（每次需审批）', fields: [], parameters: object({ id: { type: 'string' }, data: { type: 'string' } }, ['id', 'data']) },
+  { name: 'terminal.write', permission: 'W3', description: '向持久终端写入命令或输入；自动模式直接执行，审批模式逐项审批', fields: [], parameters: object({ id: { type: 'string' }, data: { type: 'string' } }, ['id', 'data']) },
   { name: 'terminal.read', permission: 'R0', description: '读取终端增量输出', fields: [], parameters: object({ id: { type: 'string' }, offset: { type: 'number' } }, ['id']) },
   { name: 'terminal.list', permission: 'R0', description: '列出所有持久终端', fields: [], parameters: object() },
   { name: 'terminal.close', permission: 'W3', description: '关闭指定终端会话', fields: [], parameters: object({ id: { type: 'string' } }, ['id']) },
@@ -115,7 +115,7 @@ export function createTerminalTools(manager: TerminalManager, approvals: Approva
       if (!definition) return { ok: false, code: 'AI_E_PERMISSION_DENIED', message: `未知终端工具：${name}` }
       try {
         if (context.mode === 'plan' && definition.permission !== 'R0') throw new Error('AI_E_PERMISSION_DENIED: 计划模式不能改变终端状态')
-        if (definition.permission !== 'R0') {
+        if (definition.permission !== 'R0' && context.mode !== 'auto' && context.mode !== 'develop') {
           const approved = await approvals.request({ toolName: name, summary: definition.description, args, context })
           if (!approved) throw new Error('AI_E_PERMISSION_DENIED: 用户拒绝了终端操作')
         }

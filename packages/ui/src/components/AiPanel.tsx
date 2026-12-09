@@ -7,6 +7,7 @@ import { AgentCards } from './AgentCards'
 import { ConsultationPanel } from './ConsultationPanel'
 import { DesignCandidateCard } from './DesignCandidateCard'
 import type { AiActivity, CopilotAttachment, CopilotMode } from '../ports'
+import { activityAnimationCss, ThinkingSpinner, ThinkingSummary } from './AgentActivity'
 
 const modes: { id: CopilotMode; label: string; title: string }[] = [
   { id: 'plan', label: '计划', title: '只读调研与方案，不允许修改' },
@@ -89,7 +90,7 @@ export function AiPanel({ presentation = 'sidebar' }: AiPanelProps): ReactNode {
           {agentsOpen ? <AgentCards agents={snap.ai.agents} onLaunch={role => void store.launchAiAgent(role)} onPost={(to, body) => void store.postAiAgent(to, body)} onCancel={id => void store.cancelAiAgent(id)} /> : null}
           {consultOpen ? <ConsultationPanel onClose={() => setConsultOpen(false)} /> : null}
           <div className="copilot-scroll" ref={conversationRef} aria-label="对话与运行记录" style={{ display: 'flex', flexDirection: 'column', gap: SPACE.md, minHeight: 0, flex: '1 1 auto', overflowY: 'auto', padding: SPACE.lg }}>
-            <style>{`.copilot-scroll > * { flex-shrink: 0; }`}</style>
+            <style>{`.copilot-scroll > * { flex-shrink: 0; } ${activityAnimationCss}`}</style>
             {snap.ai.messages.length === 0 && snap.ai.attachments.length === 0 && snap.ai.consultations.length === 0 ? <Welcome /> : null}
             {snap.ai.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} onPreview={() => store.previewAiAttachment(attachment.id)} onRemove={() => store.removeAiAttachment(attachment.id)} />)}
             {snap.ai.messages.map(message => (
@@ -97,8 +98,9 @@ export function AiPanel({ presentation = 'sidebar' }: AiPanelProps): ReactNode {
                 <div style={{ marginBottom: 3, color: COLORS.textFaint, font: FONT.aux }}>{message.role === 'user' ? '你' : 'Copilot'}</div>{message.text}
               </article>
             ))}
+            {snap.ai.busy || snap.ai.activities.some(activity => activity.type === 'thought.summary' || activity.type === 'model.reasoning') ? <ThinkingSummary activities={snap.ai.activities} busy={snap.ai.busy} /> : null}
             {snap.ai.streamingText !== null ? <article aria-label="流式回答" style={{ padding: SPACE.lg, borderRadius: '2px 10px 10px 10px', background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, font: FONT.body, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{snap.ai.streamingText}<span aria-hidden="true">▋</span></article> : null}
-            {snap.ai.activities.map(activity => <ActivityCard key={activity.id} activity={activity} />)}
+            {snap.ai.activities.filter(activity => activity.type !== 'thought.summary' && activity.type !== 'model.reasoning').map(activity => <ActivityCard key={activity.id} activity={activity} />)}
             {snap.ai.busy && !snap.ai.activities.some(item => item.status === 'running') ? <div style={{ color: COLORS.textDim, font: FONT.body }}>正在建立运行上下文…</div> : null}
             {snap.ai.currentPlan ? <section aria-label="计划审批" style={{ border: `1px solid ${COLORS.borderStrong}`, borderRadius: 9, padding: SPACE.lg, background: COLORS.panel }}><strong style={{ font: FONT.panelTitle }}>{snap.ai.currentPlan.title}</strong><ol style={{ margin: `${SPACE.md}px 0`, paddingLeft: 20, font: FONT.body, lineHeight: 1.7 }}>{snap.ai.currentPlan.steps.map(step => <li key={step}>{step}</li>)}</ol>{snap.ai.currentPlan.status === 'pending' ? <div style={{ display: 'flex', gap: SPACE.sm }}><Btn label="批准并执行" tone="accent" onClick={() => void store.approveAiPlan()} /><Btn label="拒绝" onClick={() => void store.rejectAiPlan()} /></div> : <span style={{ color: COLORS.textDim, font: FONT.aux }}>{snap.ai.currentPlan.status === 'approved' ? '已批准' : '已拒绝'}</span>}</section> : null}
             {snap.ai.pendingApproval ? (
@@ -124,7 +126,6 @@ export function AiPanel({ presentation = 'sidebar' }: AiPanelProps): ReactNode {
                 <Btn label="＋ 附件" subtle title="选择文件；也可以直接拖入面板" disabled={snap.ai.busy || !store.ports.ai?.importAttachments} onClick={() => void store.importAiAttachments()} />
                 <Btn label="解析并预览" subtle title="解析当前文本中的设计树，校验并预览真实几何；不会自动接受" disabled={snap.ai.busy || !snap.ai.prompt.trim()} onClick={() => store.previewGeneratedDesign()} />
                 <Btn label={snap.ai.includeDesign ? '设计 ✓' : '设计 ×'} subtle active={snap.ai.includeDesign} title="是否携带当前设计" onClick={() => store.setAiOptions({ includeDesign: !snap.ai.includeDesign })} />
-                <Btn label={snap.ai.webSearchEnabled ? '联网 ✓' : '联网'} subtle active={snap.ai.webSearchEnabled} onClick={() => store.setAiOptions({ webSearchEnabled: !snap.ai.webSearchEnabled })} />
               </div>
               {snap.ai.busy ? <Btn label="停止" tone="danger" onClick={() => void store.cancelAi()} /> : <Btn label="发送 ↵" tone="accent" disabled={!snap.ai.prompt.trim() && !snap.ai.attachments.length} onClick={send} />}
             </div>
@@ -144,7 +145,7 @@ function Welcome(): ReactNode {
 
 function ActivityCard({ activity }: { activity: AiActivity }): ReactNode {
   const color = activity.status === 'error' ? COLORS.error : activity.status === 'running' ? COLORS.accent : activity.status === 'rejected' ? COLORS.warning : COLORS.textFaint
-  return <details style={{ border: `1px solid ${COLORS.border}`, borderRadius: 7, background: COLORS.panel }}><summary style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, padding: SPACE.md, cursor: 'pointer', color: COLORS.textDim, font: FONT.aux, listStyle: 'none' }}><span style={{ color }}>{activity.status === 'running' ? '◌' : activity.status === 'error' ? '✕' : activity.status === 'rejected' ? '⊘' : '✓'}</span><span style={{ overflowWrap: 'anywhere' }}>{activity.summary}</span>{activity.toolName ? <code style={{ marginLeft: 'auto', color: COLORS.textFaint }}>{activity.toolName}</code> : null}</summary>{activity.detail ? <pre style={{ ...codeStyle, margin: `0 ${SPACE.md}px ${SPACE.md}px` }}>{activity.detail}</pre> : null}</details>
+  return <details style={{ border: `1px solid ${COLORS.border}`, borderRadius: 7, background: COLORS.panel }}><summary style={{ display: 'flex', alignItems: 'center', gap: SPACE.sm, padding: SPACE.md, cursor: 'pointer', color: COLORS.textDim, font: FONT.aux, listStyle: 'none' }}>{activity.status === 'running' ? <ThinkingSpinner /> : <span style={{ color }}>{activity.status === 'error' ? '✕' : activity.status === 'rejected' ? '⊘' : '✓'}</span>}<span style={{ overflowWrap: 'anywhere' }}>{activity.summary}</span>{activity.toolName ? <code style={{ marginLeft: 'auto', color: COLORS.textFaint }}>{activity.toolName}</code> : null}</summary>{activity.detail ? <pre style={{ ...codeStyle, margin: `0 ${SPACE.md}px ${SPACE.md}px` }}>{activity.detail}</pre> : null}</details>
 }
 
 function AttachmentCard({ attachment, onPreview, onRemove }: { attachment: CopilotAttachment; onPreview: () => void; onRemove: () => void }): ReactNode {

@@ -121,9 +121,9 @@ describe('DesignRunGraph · AAA', () => {
       { ...budget, maxModelCalls: 0 },
       { ...budget, maxToolCalls: 0 },
       { ...budget, maxDurationMs: 0 },
-      { ...budget, maxModelCalls: 65 },
-      { ...budget, maxToolCalls: 257 },
-      { ...budget, maxDurationMs: 1_800_001 },
+      { ...budget, maxModelCalls: 257 },
+      { ...budget, maxToolCalls: 2049 },
+      { ...budget, maxDurationMs: 14_400_001 },
       { ...budget, maxModelCalls: 1.5 },
       { ...budget, maxToolCalls: Number.POSITIVE_INFINITY },
       { ...budget, maxDurationMs: Number.NaN }

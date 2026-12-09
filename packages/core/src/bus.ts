@@ -78,6 +78,8 @@ export interface FastLDACommandBus extends CommandBus {
   historyLabels(limit?: number): string[];
   /** 当前登记的预览（测试/调试用）。 */
   previewIds(): PreviewId[];
+  /** 只读访问一个已登记预览及其 shadowDocument；不消费、不刷新、不修改正式文档。 */
+  readPreview(previewId: PreviewId): PreviewSession | null;
   /** 当前文档是否与某版本一致（版本守卫的只读形态）。 */
   matchesRevision(revision: number): boolean;
   /** 变更台账：比 `revision` 更新的变更影响了哪些部件（AI 最小重读用）。 */
@@ -206,13 +208,19 @@ export function createCommandBus(
   const seenTransactions = new Set<string>();
   let selection: ComponentId[] = [...(options.selection ?? [])];
   let sessionCounter = 0;
+  /** 预览接受沿用已经签发的部件 ID；WeakMap 不延长已消费预览的生命周期。 */
+  const previewComponentIds = new WeakMap<PreviewSession, ReadonlyMap<string, readonly string[]>>();
 
   const notify = (meta: CommandResult): void => {
     for (const listener of listeners) listener(document, meta);
   };
 
-  const baseApplyOptions = (source: CommandSource): ApplyOptions => {
-    const applyOptions: ApplyOptions = { source, now, idFactory };
+  const baseApplyOptions = (source: CommandSource, replayIds?: ReadonlyMap<string, readonly string[]>): ApplyOptions => {
+    const queues = replayIds === undefined ? undefined : new Map([...replayIds].map(([prefix, ids]) => [prefix, [...ids]]));
+    const applyOptions: ApplyOptions = { source, now, idFactory: (prefix: string) => {
+      const next = queues?.get(prefix)?.shift();
+      return next ?? idFactory(prefix);
+    } };
     if (options.deriveWingSections !== undefined) {
       applyOptions.deriveWingSections = options.deriveWingSections;
     }
@@ -227,7 +235,7 @@ export function createCommandBus(
     previews.invalidateOlderThan(entry.revisionAfter);
   };
 
-  const commit = (commands: readonly DesignCommand[], opts: CommitOptions): CommandResult => {
+  const commit = (commands: readonly DesignCommand[], opts: CommitOptions, replayIds?: ReadonlyMap<string, readonly string[]>): CommandResult => {
     const currentRevision = document.revision;
     if (commands.length === 0) {
       return failure(currentRevision, new FastLDAError({ code: 'E_SCHEMA', message: '命令列表为空' }));
@@ -256,7 +264,7 @@ export function createCommandBus(
       baseRevision: opts.baseRevision ?? currentRevision
     });
 
-    const applyOptions = baseApplyOptions(opts.source);
+    const applyOptions = baseApplyOptions(opts.source, replayIds);
     applyOptions.transactionId = transactionId;
     if (opts.baseRevision !== undefined) applyOptions.baseRevision = opts.baseRevision;
     const result = applyCommands(document, stamped, applyOptions);
@@ -326,6 +334,14 @@ export function createCommandBus(
       shadowDocument: result.document,
       createdAtMs: now()
     };
+    const createdIds = new Map<string, string[]>();
+    for (const component of Object.values(result.document.components)) {
+      if (document.components[component.id] !== undefined) continue;
+      const ids = createdIds.get(component.type) ?? [];
+      ids.push(component.id);
+      createdIds.set(component.type, ids);
+    }
+    previewComponentIds.set(session, createdIds);
     previews.add(session);
     sessionCounter += 1;
     return session;
@@ -382,7 +398,7 @@ export function createCommandBus(
       baseRevision: expectedRevision,
       label: applyOptions?.label ?? session.label
     };
-    const result = commit(session.commands, commitOptions);
+    const result = commit(session.commands, commitOptions, previewComponentIds.get(session));
     if (result.ok) previews.consume(previewId);
     return result;
   };
@@ -546,6 +562,7 @@ export function createCommandBus(
     digest: () => digestOf(document),
     historyLabels: (limit?: number) => history.labels(limit),
     previewIds: () => previews.ids(),
+    readPreview: (previewId: PreviewId) => previews.get(previewId) ?? null,
     matchesRevision: (revision: number) => document.revision === revision,
     changedSince: (revision: number) => ledger.changedSince(revision),
     violations

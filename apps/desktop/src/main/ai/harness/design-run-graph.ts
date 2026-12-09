@@ -3,14 +3,17 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../../public/atomic-file'
 import { canonicalJson, sha256Canonical } from './artifact-store'
+import { DEFAULT_DESIGN_TASK_BUDGET, normalizeDesignTaskAutoRepair, normalizeDesignTaskInvocation } from './design-task-contract'
 import type {
   DesignRunGraph,
   DesignRunGraphStore,
   DesignTaskBudget,
+  DesignTaskInvocation,
   DesignTaskKind,
   DesignTaskNode,
   DesignTaskRole,
   DesignTaskStatus,
+  DesignTaskUsage,
   EvidenceExecution
 } from './evidence-types'
 
@@ -20,9 +23,9 @@ const MAX_NODES = 128
 const MAX_DEPENDENCIES = 32
 const MAX_REFS = 64
 const MAX_ERROR_LENGTH = 2_048
-const MAX_MODEL_CALLS = 64
-const MAX_TOOL_CALLS = 256
-const MAX_DURATION_MS = 30 * 60 * 1_000
+const MAX_MODEL_CALLS = DEFAULT_DESIGN_TASK_BUDGET.maxModelCalls
+const MAX_TOOL_CALLS = DEFAULT_DESIGN_TASK_BUDGET.maxToolCalls
+const MAX_DURATION_MS = DEFAULT_DESIGN_TASK_BUDGET.maxDurationMs
 const GRAPH_ID_PATTERN = /^[A-Za-z0-9_-]{2,100}$/
 const NODE_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/
 const PERSISTED_NODE_ID_PATTERN = /^[A-Za-z0-9_-]{1,160}$/
@@ -149,32 +152,30 @@ function assertIdempotencyKey(value: unknown): string {
   return value
 }
 
-function canonicalInputHash(node: {
+interface CanonicalTaskInput {
   id: string
   kind: DesignTaskKind
   role: DesignTaskRole
   dependsOn: string[]
   inputRefs: string[]
   baseRevision: number
-}): string {
+  task?: DesignTaskInvocation
+}
+
+function canonicalInputHash(node: CanonicalTaskInput): string {
   return sha256Canonical({
     nodeId: node.id,
     kind: node.kind,
     role: node.role,
     dependsOn: node.dependsOn,
     inputRefs: node.inputRefs,
-    baseRevision: node.baseRevision
+    baseRevision: node.baseRevision,
+    // 不带 task 的旧证据图沿用原哈希；新任务参数必须参与幂等判定。
+    ...(node.task ? { task: node.task } : {})
   })
 }
 
-function defaultIdempotencyKey(node: {
-  id: string
-  kind: DesignTaskKind
-  role: DesignTaskRole
-  dependsOn: string[]
-  inputRefs: string[]
-  baseRevision: number
-}): string {
+function defaultIdempotencyKey(node: CanonicalTaskInput): string {
   return `${GRAPH_VERSION}:${node.id}:${canonicalInputHash(node)}`
 }
 
@@ -237,6 +238,18 @@ function normalizeExecution(value: unknown): EvidenceExecution | undefined {
   return clone(value) as unknown as EvidenceExecution
 }
 
+function normalizeUsage(value: unknown): DesignTaskUsage {
+  const input = value === undefined ? {} : value
+  if (!isRecord(input)) throw new Error('E_USAGE_INVALID')
+  const usage = { modelCalls: 0, toolCalls: 0, elapsedMs: 0 }
+  for (const key of ['modelCalls', 'toolCalls', 'elapsedMs'] as const) {
+    const candidate = input[key] ?? 0
+    if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate < 0) throw new Error(`E_USAGE_INVALID: ${key}`)
+    usage[key] = candidate
+  }
+  return usage
+}
+
 function normalizeGraph(value: unknown, expectedId: string): DesignRunGraph {
   try {
     if (!isRecord(value)) throw new Error('graph is not an object')
@@ -262,6 +275,7 @@ function normalizeGraph(value: unknown, expectedId: string): DesignRunGraph {
         baseRevision: assertRevision(raw.baseRevision),
         idempotencyKey: assertIdempotencyKey(raw.idempotencyKey),
         budget: assertBudget(raw.budget),
+        ...(raw.task === undefined ? {} : { task: normalizeDesignTaskInvocation(raw.task, assertKind(raw.kind)) }),
         status: assertStatus(raw.status),
         ...(normalizeExecution(raw.execution) ? { execution: normalizeExecution(raw.execution)! } : {}),
         error,
@@ -280,6 +294,9 @@ function normalizeGraph(value: unknown, expectedId: string): DesignRunGraph {
       sessionId: assertSessionId(value.sessionId),
       revision,
       nodes,
+      ...(value.budget === undefined ? {} : { budget: assertBudget(value.budget) }),
+      usage: normalizeUsage(value.usage),
+      autoRepair: normalizeDesignTaskAutoRepair(value.autoRepair),
       createdAtMs: assertTimestamp(value.createdAtMs),
       updatedAtMs: assertTimestamp(value.updatedAtMs)
     }
@@ -387,7 +404,8 @@ export function createDesignRunGraphStore(options: DesignRunGraphStoreOptions): 
           const inputRefs = assertRefs(node.inputRefs ?? [], 'INPUT_REFS')
           const baseRevision = assertRevision(node.baseRevision)
           const budget = assertBudget(node.budget)
-          const hashInput = { id: nodeId, kind, role, dependsOn, inputRefs, baseRevision }
+          const task = node.task === undefined ? undefined : normalizeDesignTaskInvocation(node.task, kind)
+          const hashInput = { id: nodeId, kind, role, dependsOn, inputRefs, baseRevision, ...(task ? { task } : {}) }
           return {
             id: nodeId,
             kind,
@@ -400,6 +418,7 @@ export function createDesignRunGraphStore(options: DesignRunGraphStoreOptions): 
               ? defaultIdempotencyKey(hashInput)
               : assertIdempotencyKey(node.idempotencyKey),
             budget,
+            ...(task ? { task } : {}),
             status: dependsOn.length === 0 ? 'ready' : 'pending',
             error: null,
             attempt: 1,
@@ -415,6 +434,9 @@ export function createDesignRunGraphStore(options: DesignRunGraphStoreOptions): 
           sessionId,
           revision: 0,
           nodes,
+          budget: assertBudget(input.budget ?? { maxModelCalls: MAX_MODEL_CALLS, maxToolCalls: MAX_TOOL_CALLS, maxDurationMs: MAX_DURATION_MS }),
+          usage: { modelCalls: 0, toolCalls: 0, elapsedMs: 0 },
+          autoRepair: normalizeDesignTaskAutoRepair(input.autoRepair),
           createdAtMs: atMs,
           updatedAtMs: atMs
         }
@@ -591,45 +613,77 @@ export function createDesignRunGraphStore(options: DesignRunGraphStoreOptions): 
       })
     },
 
-    async revise(graphId, nodeId, inputRefs) {
+    async recordUsage(graphId, delta) {
+      const id = assertGraphId(graphId)
+      return exclusive(id, async () => {
+        const graph = await requireGraph(id)
+        const current = graph.usage ?? { modelCalls: 0, toolCalls: 0, elapsedMs: 0 }
+        const next = { ...current }
+        for (const key of ['modelCalls', 'toolCalls', 'elapsedMs'] as const) {
+          const value = delta[key]
+          if (value === undefined) continue
+          if (!Number.isSafeInteger(value) || value < 0) throw new Error(`E_USAGE_INVALID: ${key}`)
+          next[key] += value
+        }
+        const atMs = readNow()
+        graph.usage = next
+        touch(graph, atMs)
+        await persist(graph)
+        return clone(next)
+      })
+    },
+
+    async revise(graphId, nodeId, inputRefs, task) {
       const id = assertGraphId(graphId)
       const refs = assertRefs(inputRefs, 'INPUT_REFS')
       return exclusive(id, async () => {
         const graph = await requireGraph(id)
         const old = findNode(graph, nodeId)
-        if (graph.nodes.length >= MAX_NODES) throw new Error(`E_GRAPH_TOO_LARGE: maximum is ${MAX_NODES} nodes`)
-        const base = attemptBase(old)
-        const nextAttempt = Math.max(...graph.nodes.filter((node) => attemptBase(node) === base).map((node) => node.attempt)) + 1
-        const newId = assertNodeId(`${base}__attempt${nextAttempt}`, true)
-        if (graph.nodes.some((node) => node.id === newId)) throw new Error(`E_NODE_DUPLICATE: ${newId}`)
+        const family = staleFamily(graph, old.id)
+        if (graph.nodes.length + family.size > MAX_NODES) throw new Error(`E_GRAPH_TOO_LARGE: maximum is ${MAX_NODES} nodes`)
+        const descendants = graph.nodes.filter(node => family.has(node.id) && node.id !== old.id)
         const atMs = readNow()
-        markStale(graph, staleFamily(graph, old.id), atMs)
-        const dependsOn = [...old.dependsOn]
-        const hashInput = {
-          id: newId,
-          kind: old.kind,
-          role: old.role,
-          dependsOn,
-          inputRefs: refs,
-          baseRevision: old.baseRevision
+        markStale(graph, family, atMs)
+        const replacements = new Map<string, string>()
+
+        function remapTask(value: unknown): unknown {
+          if (typeof value === 'string' && value.startsWith('$ref:')) {
+            const [prefix, dependency, ...rest] = value.split(':')
+            return `${prefix}:${replacements.get(dependency ?? '') ?? dependency}:${rest.join(':')}`
+          }
+          if (Array.isArray(value)) return value.map(remapTask)
+          if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, remapTask(item)]))
+          return value
         }
-        const attempt: DesignTaskNode = {
-          id: newId,
-          kind: old.kind,
-          role: old.role,
-          dependsOn,
-          inputRefs: refs,
-          outputRefs: [],
-          baseRevision: old.baseRevision,
-          idempotencyKey: defaultIdempotencyKey(hashInput),
-          budget: { ...old.budget },
-          status: dependsOn.length === 0 || dependenciesCompleted(graph, { ...old, dependsOn }) ? 'ready' : 'pending',
-          error: null,
-          attempt: nextAttempt,
-          createdAtMs: atMs,
-          updatedAtMs: atMs
+
+        function createAttempt(source: DesignTaskNode, dependsOn: string[], inputRefs: string[], nextTask: DesignTaskNode['task']): DesignTaskNode {
+          const base = attemptBase(source)
+          const nextAttempt = Math.max(...graph.nodes.filter(node => attemptBase(node) === base).map(node => node.attempt)) + 1
+          const newId = assertNodeId(`${base}__attempt${nextAttempt}`, true)
+          if (graph.nodes.some(node => node.id === newId)) throw new Error(`E_NODE_DUPLICATE: ${newId}`)
+          const hashInput = { id: newId, kind: source.kind, role: source.role, dependsOn, inputRefs, baseRevision: source.baseRevision, ...(nextTask ? { task: nextTask } : {}) }
+          return {
+            id: newId, kind: source.kind, role: source.role, dependsOn, inputRefs, outputRefs: [],
+            baseRevision: source.baseRevision, idempotencyKey: defaultIdempotencyKey(hashInput), budget: { ...source.budget },
+            ...(nextTask ? { task: nextTask } : {}),
+            status: dependsOn.length === 0 || dependenciesCompleted(graph, { ...source, dependsOn }) ? 'ready' : 'pending',
+            error: null, attempt: nextAttempt, createdAtMs: atMs, updatedAtMs: atMs,
+          }
         }
+
+        const attempt = createAttempt(old, [...old.dependsOn], refs, task === undefined ? old.task : normalizeDesignTaskInvocation(task, old.kind))
+        replacements.set(old.id, attempt.id)
         graph.nodes.push(attempt)
+        // 旧分支保留为审计；依赖新输出的下游也必须有自己的新尝试，不能永久停留在 stale。
+        for (const descendant of descendants) {
+          const dependsOn = descendant.dependsOn.map(dependency => replacements.get(dependency) ?? dependency)
+          const nextTask = descendant.task ? normalizeDesignTaskInvocation(remapTask(descendant.task), descendant.kind) : undefined
+          // 下游因更上游修复而重跑时，旧诊断和旧 revision 已过期，不能再次注入模型。
+          if (nextTask?.type === 'model') delete nextTask.repairContext
+          const next = createAttempt(descendant, dependsOn, [...descendant.inputRefs], nextTask)
+          replacements.set(descendant.id, next.id)
+          graph.nodes.push(next)
+        }
         assertDag(graph.nodes)
         touch(graph, atMs)
         await persist(graph)

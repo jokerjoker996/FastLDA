@@ -96,6 +96,8 @@ export interface PreviewSessionLike {
 export const COMMAND_KEYS = [
   'doc.init_from_template',
   'component.create',
+  // 内部受控派生事务；不在 AI_ALLOWED_COMMAND_KEYS 中，模型调用 design.rebuild_fairing。
+  'component.update_derived',
   'component.delete',
   'component.reparent',
   'component.set_frame',
